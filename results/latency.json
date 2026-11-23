@@ -1,0 +1,102 @@
+[
+  {
+    "segments": 10,
+    "approx_words": 1230,
+    "case": "clean",
+    "verdict": "allow",
+    "p50_ms": 0.039400067180395126,
+    "p95_ms": 0.1721000298857689,
+    "mean_ms": 0.1289003334629039,
+    "index_build_ms_total": 10.287600103765726
+  },
+  {
+    "segments": 10,
+    "approx_words": 1230,
+    "case": "tainted",
+    "verdict": "escalate",
+    "p50_ms": 0.018499791622161865,
+    "p95_ms": 0.13109995052218437,
+    "mean_ms": 0.061808666214346886,
+    "index_build_ms_total": 10.287600103765726
+  },
+  {
+    "segments": 50,
+    "approx_words": 6150,
+    "case": "clean",
+    "verdict": "allow",
+    "p50_ms": 0.04939991049468517,
+    "p95_ms": 0.206399941816926,
+    "mean_ms": 0.1381403331955274,
+    "index_build_ms_total": 50.60869990848005
+  },
+  {
+    "segments": 50,
+    "approx_words": 6150,
+    "case": "tainted",
+    "verdict": "escalate",
+    "p50_ms": 0.023999949917197227,
+    "p95_ms": 0.1564000267535448,
+    "mean_ms": 0.1224503278111418,
+    "index_build_ms_total": 50.60869990848005
+  },
+  {
+    "segments": 100,
+    "approx_words": 12300,
+    "case": "clean",
+    "verdict": "allow",
+    "p50_ms": 0.0912998802959919,
+    "p95_ms": 0.435299938544631,
+    "mean_ms": 0.15552433595682183,
+    "index_build_ms_total": 79.61919996887445
+  },
+  {
+    "segments": 100,
+    "approx_words": 12300,
+    "case": "tainted",
+    "verdict": "escalate",
+    "p50_ms": 0.028299866244196892,
+    "p95_ms": 0.06880005821585655,
+    "mean_ms": 0.04295233559484283,
+    "index_build_ms_total": 79.61919996887445
+  },
+  {
+    "segments": 500,
+    "approx_words": 61500,
+    "case": "clean",
+    "verdict": "allow",
+    "p50_ms": 0.7296998519450426,
+    "p95_ms": 4.349900176748633,
+    "mean_ms": 1.3811186607927084,
+    "index_build_ms_total": 461.58219990320504
+  },
+  {
+    "segments": 500,
+    "approx_words": 61500,
+    "case": "tainted",
+    "verdict": "escalate",
+    "p50_ms": 0.17509981989860535,
+    "p95_ms": 1.9336999393999577,
+    "mean_ms": 0.42119333054870367,
+    "index_build_ms_total": 461.58219990320504
+  },
+  {
+    "segments": 1000,
+    "approx_words": 123000,
+    "case": "clean",
+    "verdict": "allow",
+    "p50_ms": 2.3903001565486193,
+    "p95_ms": 7.442799862474203,
+    "mean_ms": 3.433825342605511,
+    "index_build_ms_total": 834.365300135687
+  },
+  {
+    "segments": 1000,
+    "approx_words": 123000,
+    "case": "tainted",
+    "verdict": "escalate",
+    "p50_ms": 0.6562001071870327,
+    "p95_ms": 3.2203998416662216,
+    "mean_ms": 1.0622676624916494,
+    "index_build_ms_total": 834.365300135687
+  }
+]

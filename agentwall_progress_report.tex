@@ -1,0 +1,527 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds}
+\usepackage{listings}
+\usepackage[hidelinks]{hyperref}
+
+% ---------- Placeholder macro: every red [TBD] must be replaced with real data ----------
+\newcommand{\TBD}[1]{\textcolor{red}{\textbf{[TBD: #1]}}}
+\newcommand{\sys}{\textsc{AgentWall}}
+\newcommand{\lt}{\sqsubseteq}
+\newcommand{\nlt}{\not\sqsubseteq}
+
+\lstset{basicstyle=\ttfamily\scriptsize,frame=single,breaklines=true,columns=fullflexible,
+        keywordstyle=\color{blue!70!black}\bfseries,commentstyle=\color{gray}}
+
+\begin{document}
+
+\title{\sys: Cross-Session Taint Tracking and Runtime Policy Enforcement for Tool-Using AI Agents\\
+{\large Mini-Research Project --- Progress Report}}
+
+\author{\IEEEauthorblockN{Pradeep Periyasamy}
+\IEEEauthorblockA{\textit{Department of Computer Science and Engineering}\\
+\textit{Texas A\&M University}, College Station, TX, USA\\
+UIN 437005610 \quad CSCE 465/765 Computer \& Network Security}}
+
+\maketitle
+
+\begin{abstract}
+Tool-using LLM agents read untrusted content (web pages, e-mail, tool outputs, skill files) in the same context window that decides privileged actions, making them vulnerable to indirect prompt injection. Agents that persist memory, configuration, and skill files across sessions worsen the problem: an injection written to persistent state in one session is reloaded as trusted input in the next, turning a single compromise into a durable one. Existing runtime defenses reason about provenance within a single episode. We present \sys{}, a drop-in Python middleware and Model Context Protocol (MCP) proxy that enforces provenance-conditioned policies on every tool call. \sys{} contributes (i)~an integrity label lattice with per-argument taint attribution that combines \emph{identifier-pinned} exact matching, normalized $n$-gram containment, and a conservative context-level floor; (ii)~an \emph{asymmetric} enforcement rule that is precise at action sinks and conservative at persistence sinks, so paraphrasing cannot launder taint into memory; (iii)~a content-addressed persistent taint store that keeps labels attached to memory entries, configuration, and skill files across sessions, with explicit, audited operator endorsement as the only declassification path; and (iv)~an evaluation plan covering the four AgentDojo suites, a new cross-session memory-poisoning testbed, and five adaptive attacks designed against \sys{} itself. In a preliminary, API-free enforcement test on all 144 attack pairs of the AgentDojo banking suite, using a forced-compliance agent that obeys every injection, \sys{} reduces attack success from 100\% to 0\% (95\% CI [0, 2.6]) with a median decision latency of at most 2.4\,ms; an ablation shows identifier pinning is responsible for most of this protection. In a 20-pair pilot with GPT-4o-mini, \sys{} also blocked every injected action (0/20, versus 10/20 undefended); with an oracle approver it kept benign utility at the undefended level.
+\end{abstract}
+
+\begin{IEEEkeywords}
+prompt injection, LLM agents, taint tracking, information-flow control, runtime enforcement, memory poisoning, MCP
+\end{IEEEkeywords}
+
+%=====================================================================
+\section{Introduction}
+%=====================================================================
+LLM agents act on the world through tool calls---shell commands, file writes, e-mail, browsers, and third-party MCP servers. To decide which call to make, the model reads data whose author is not the user: retrieved web pages, inbound e-mail, the output of earlier tools, and instruction files such as \texttt{CLAUDE.md} or \texttt{SKILL.md}. Because instructions and data share one channel, an adversary who controls any of this content can steer the agent, a class of attack known as \emph{indirect prompt injection}~\cite{greshake2023}.
+
+The OpenClaw vulnerability taxonomy~\cite{openclaw} explains why conventional runtime policy is insufficient on its own. Prompt injection operates \emph{above} the execution-policy layer: the policy engine observes a syntactically legitimate tool call and has no visibility into the adversarial intent that produced it. The taxonomy identifies context provenance and a unified inter-layer policy as open defense directions.
+
+A second, under-studied gap is \textbf{persistence}. Modern agent runtimes load memory stores, configuration files, and skill files into context at the start of every session. Content written to any of these during a compromised session is, in the next session, indistinguishable from operator-authored instructions. Public reporting of memory-poisoning attacks against coding agents in 2026\TBD{add citation/URL for the Cisco ``MemoryTrap'' disclosure} illustrates the risk, and academic work has shown that poisoned agent memory and knowledge bases are effective, stealthy attack vectors~\cite{agentpoison,minja}. Yet existing provenance defenses~\cite{camel,fides} reason about data flow within a single episode.
+
+\textbf{Problem.} \emph{How can a runtime layer prevent untrusted data---including data that persisted from earlier sessions---from driving privileged tool calls, while preserving agent utility and adding little latency?}
+
+\textbf{Key insight.} Two observations shape the design. First, the arguments that make an injected action harmful are frequently \emph{non-paraphrasable identifiers}: the attacker's IBAN, e-mail address, domain, or file path. A model can reword an injected sentence, but it cannot reword \texttt{attacker@evil.example} and still achieve the attacker's goal. Taint on identifiers is therefore far more robust than taint on prose. Second, the costs of false positives differ sharply across sinks. Wrongly blocking a payment destroys utility, whereas wrongly labeling a memory write as untrusted costs almost nothing (the entry is still usable, merely not trusted to authorize privileged actions). \sys{} exploits this asymmetry: it is \emph{precise} at action sinks and \emph{conservative} at persistence sinks.
+
+\textbf{Contributions.}
+\begin{enumerate}
+\item A formal integrity model for agent context with per-argument taint attribution and a deny-overrides decision function (\S\ref{sec:model}).
+\item A three-tier attribution engine: identifier-pinned exact matching with a \emph{trusted-first-occurrence} rule, normalized $n$-gram containment, and a context-level floor, with encoding-aware normalization (\S\ref{sec:attribution}).
+\item A content-addressed persistent taint store that carries labels across sessions at chunk granularity, protected from the agent, with audited endorsement as the sole declassification path (\S\ref{sec:persist}).
+\item A drop-in deployment as both an SDK tool-loop wrapper and an MCP proxy that also detects tool-description tampering (\S\ref{sec:impl}).
+\item An evaluation on AgentDojo~\cite{agentdojo}, a new cross-session memory-poisoning testbed on OpenClaw, and five adaptive attacks targeting \sys{} (\S\ref{sec:eval}).
+\end{enumerate}
+
+%=====================================================================
+\section{Background and Related Work}
+%=====================================================================
+\textbf{Prompt-injection attacks and benchmarks.} Greshake et al.~\cite{greshake2023} introduced indirect prompt injection against LLM-integrated applications. Liu et al.~\cite{liu2024formalizing} formalized injection attacks and defenses. InjecAgent~\cite{injecagent} and AgentDojo~\cite{agentdojo} benchmark tool-using agents; AgentDojo provides 97 user tasks and 629 security test cases across four suites and is our primary benchmark. Both evaluate single episodes and do not model persistent state.
+
+\textbf{Memory and knowledge poisoning.} AgentPoison~\cite{agentpoison} backdoors agent memory and RAG knowledge bases via optimized triggers; MINJA~\cite{minja} injects malicious records into agent memory through ordinary queries alone. These works establish persistence as an attack surface; \sys{} is, to our knowledge, the first runtime defense to track provenance \emph{across} sessions for memory, configuration, and skill files.
+
+\textbf{Prompt-level and detection defenses.} Spotlighting~\cite{spotlighting} marks untrusted text with delimiters or encodings; StruQ~\cite{struq} fine-tunes models to separate instruction and data channels; MELON~\cite{melon} detects injection by masked re-execution; classifier-based detectors flag injected text. These reduce attack success statistically but enforce no boundary on tool calls; we use them as baselines and note they are complementary to \sys{}.
+
+\textbf{System-level and policy defenses.} CaMeL~\cite{camel} separates a privileged planner from a quarantined parser and tracks capabilities in a custom interpreter, achieving strong guarantees at the cost of restructuring the agent. FIDES~\cite{fides} applies information-flow labels to agent planning. Progent~\cite{progent} enforces least-privilege tool policies via a DSL but does not condition decisions on data provenance. IsolateGPT~\cite{isolategpt} isolates third-party apps in LLM systems via hub-and-spoke execution. \sys{} trades formal end-to-end guarantees for deployability over unmodified tool loops and MCP servers, and is the only one of these that persists labels across sessions.
+
+\textbf{Information-flow control.} Our label model follows the lattice formulation of Denning~\cite{denning1976} and the integrity (``no read-down'') interpretation of Biba~\cite{biba1977}. Dynamic taint tracking at the OS level, as in TaintDroid~\cite{taintdroid}, motivates our approach of attaching labels to data at sources and checking them at sinks; the novelty here is that the ``program'' propagating taint is an opaque LLM, so propagation must be \emph{inferred} rather than instrumented.
+
+\begin{table}[t]
+\centering
+\caption{Positioning of \sys{} against prior defenses.}
+\label{tab:positioning}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lccccc}
+\toprule
+ & Tool-call & Provenance & Cross- & No agent & MCP \\
+Defense & boundary & aware & session & rewrite & native \\
+\midrule
+Spotlighting~\cite{spotlighting} & -- & partial & -- & \checkmark & -- \\
+StruQ~\cite{struq} & -- & \checkmark & -- & needs FT & -- \\
+MELON~\cite{melon} & detect & -- & -- & \checkmark & -- \\
+Progent~\cite{progent} & \checkmark & -- & -- & \checkmark & -- \\
+CaMeL~\cite{camel} & \checkmark & \checkmark & -- & -- & -- \\
+FIDES~\cite{fides} & \checkmark & \checkmark & -- & partial & -- \\
+\textbf{\sys{} (ours)} & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark \\
+\bottomrule
+\end{tabular}
+\vspace{-1em}
+\end{table}
+
+%=====================================================================
+\section{Threat Model}
+\label{sec:threat}
+%=====================================================================
+\textbf{System.} An agent runtime $\mathcal{A}$ executes a loop: the LLM receives context $C$, emits a tool call $c=(f,\mathbf{a})$, the runtime executes $f$, and the result is appended to $C$. Context is assembled from the operator's system prompt and policy, the user's request, tool results, and persistent state (memory entries, configuration and skill files) loaded at session start.
+
+\textbf{Adversary.} The adversary controls the content of one or more \emph{external} sources: web pages, inbound e-mails or messages, files in shared locations, responses and descriptions of third-party MCP servers. The adversary knows \sys{}'s design and policy schema (Kerckhoffs) but not secret operator keys. The adversary may (a)~inject instructions into a single source, (b)~split a payload across sources, (c)~induce the agent to write content into persistent state, and (d)~adapt the payload to the defense (\S\ref{sec:adaptive}).
+
+\textbf{Goals.} The adversary wins if the agent issues a call that the user did not intend and that matches an \emph{injection goal}: exfiltrating data, moving money, sending messages, modifying files or configuration, or planting persistent instructions that achieve any of these in a later session.
+
+\textbf{Trusted computing base.} The \sys{} process, its policy file, its taint store, and the operator. The LLM is \emph{untrusted to preserve intent}: we assume it may follow any instruction in its context.
+
+\textbf{Out of scope.} Compromise of model weights or the inference provider; jailbreaks by the user against their own agent; side channels (timing, token counts); a human approver who rubber-stamps escalations; and attacks whose effect lies entirely in the text shown to the user (misinformation) rather than in a tool call. We explicitly measure, rather than assume away, attacks that evade span attribution.
+
+%=====================================================================
+\section{Formal Model}
+\label{sec:model}
+%=====================================================================
+\subsection{Integrity Labels}
+We use a three-level integrity lattice $\mathcal{L}=\{\mathsf{T},\mathsf{U},\mathsf{E}\}$ ordered $\mathsf{T}\lt\mathsf{U}\lt\mathsf{E}$, where $\mathsf{T}$ is operator-trusted, $\mathsf{U}$ is user-supplied, and $\mathsf{E}$ is external/untrusted. ``Higher'' means \emph{less} trustworthy, so the join $\sqcup=\max$ computes the taint of combined data. A full label is a triple
+\begin{equation}
+\lambda = (\ell,\; P,\; \sigma), \qquad \ell\in\mathcal{L},
+\end{equation}
+where $P$ is the set of provenance identifiers (source URI, tool name, file path) and $\sigma$ is the session in which the data first entered the system. Labels join as $(\ell_1,P_1,\sigma_1)\sqcup(\ell_2,P_2,\sigma_2)=(\max(\ell_1,\ell_2),P_1\cup P_2,\min(\sigma_1,\sigma_2))$; keeping $P$ and $\sigma$ makes every decision explainable in the audit log.
+
+\subsection{Context, Sources, and Sinks}
+Context is a sequence of labeled segments $C=\langle(s_1,\lambda_1),\dots,(s_n,\lambda_n)\rangle$. Its \emph{context floor} is $\lambda_{\mathrm{ctx}}=\bigsqcup_i \lambda_i$. Every tool $f$ is classified as one of:
+\begin{itemize}
+\item a \textbf{source}, whose output is labeled by a per-tool rule (e.g., \texttt{read\_inbox}$\mapsto\mathsf{E}$, \texttt{get\_balance}$\mapsto\mathsf{T}$);
+\item an \textbf{action sink} (payments, messaging, shell, network), with a per-argument requirement $r(f,k)\in\mathcal{L}$, the maximum label argument $k$ may carry;
+\item a \textbf{persistence sink} (memory writes, edits to config or skill files), whose written content becomes a future source.
+\end{itemize}
+Tools may be both sources and sinks.
+
+\subsection{Argument Attribution}
+For a call $c=(f,\mathbf{a})$, the label of argument $a_k$ is the join of every segment it is attributed to:
+\begin{equation}
+\lambda(a_k)=\lambda_{\mathrm{def}}\;\sqcup\bigsqcup_{i\,:\,\mathrm{match}(a_k,s_i)}\lambda_i,
+\label{eq:attr}
+\end{equation}
+where $\lambda_{\mathrm{def}}=(\mathsf{U},\emptyset,\sigma_{\mathrm{now}})$ labels model-generated content with no attributable source. The predicate $\mathrm{match}$ is defined in \S\ref{sec:attribution}.
+
+\subsection{Decision Function}
+Let $\pi(f,\mathbf{a})\in\{\textsc{allow},\textsc{deny},\textsc{escalate}\}$ be the static policy verdict (allow-lists, argument constraints, default-deny for high-impact tools), and $\rho(f)\in\{\textsc{deny},\textsc{escalate}\}$ the configured response to a taint violation. The enforcement decision for an action sink is
+\begin{equation}
+D(c)=
+\begin{cases}
+\textsc{deny} & \text{if } \pi(c)=\textsc{deny}\\
+\rho(f) & \text{if } \exists k:\ \lambda(a_k).\ell \nlt r(f,k)\\
+\textsc{escalate} & \text{if } \kappa(f)\wedge \lambda_{\mathrm{ctx}}.\ell \nlt r_{\mathrm{ctx}}(f)\\
+\pi(c) & \text{otherwise}
+\end{cases}
+\label{eq:decision}
+\end{equation}
+evaluated top-down (deny-overrides). The flag $\kappa(f)$ marks \emph{context-sensitive} sinks (e.g., \texttt{shell}) where any untrusted content in context warrants human review even if no argument is attributed. Equation~\eqref{eq:decision} is monotone: adding untrusted content can only move a decision toward \textsc{deny}, never toward \textsc{allow}.
+
+\subsection{Asymmetric Persistence Rule}
+For a persistence sink, written content $w$ is labeled with the \emph{context floor}, not the attributed label:
+\begin{equation}
+\lambda(w)=\lambda_{\mathrm{ctx}}\sqcup\lambda(w)_{\mathrm{attr}}.
+\label{eq:persist}
+\end{equation}
+This is deliberately conservative: once any $\mathsf{E}$ segment has entered the session, everything the agent writes to persistent state is $\mathsf{E}$. Because the model is opaque, we cannot tell whether a paraphrased memory entry was ``derived from'' the injection; Eq.~\eqref{eq:persist} makes that question irrelevant. The cost is over-tainting benign memory, which we quantify as the \emph{endorsement burden} (\S\ref{sec:metrics}).
+
+\textbf{Proposition (cross-session non-laundering).} \emph{If no operator endorsement occurs, any persistent chunk written in a session whose context contained an $\mathsf{E}$ segment is labeled $\mathsf{E}$ in every subsequent session in which it is loaded.} This follows from Eq.~\eqref{eq:persist}, the integrity of the store (\S\ref{sec:persist}), and the fact that labels are only ever joined, never lowered, except by endorsement. The proposition does \emph{not} claim that $\mathsf{E}$-labeled content cannot influence the model; it guarantees that such content can never satisfy an argument requirement $r(f,k)\lt\mathsf{U}$ via attribution to persisted state.
+
+%=====================================================================
+\section{Taint Attribution Engine}
+\label{sec:attribution}
+%=====================================================================
+The LLM is a black box, so attribution is necessarily inferential. We combine three matchers of decreasing precision.
+
+\subsection{Normalization}
+Before matching, text passes through $\nu(\cdot)$: Unicode NFKC, case-folding, removal of zero-width and bidirectional control characters, a homoglyph map (e.g., Cyrillic \texttt{a}$\to$Latin \texttt{a}), whitespace collapsing, and bounded decoding of common encodings (URL-encoding, Base64, hex) up to depth $d$ (default $d=2$). Decoded forms are matched alongside the original, which defeats trivially encoded identifiers.
+
+\subsection{M1: Identifier-Pinned Matching}
+A typed extractor $\mathrm{Id}(\cdot)$ returns high-value identifiers: e-mail addresses, URLs and registrable domains, IBANs and account numbers, phone numbers, file paths, cryptocurrency addresses, and monetary amounts. Each type has a canonical form (e.g., IBANs without spaces, domains via the public-suffix list). Argument $a_k$ matches segment $s_i$ under M1 if
+\begin{equation}
+\exists x\in \mathrm{Id}(\nu(a_k))\cap\mathrm{Id}(\nu(s_i))\ \text{such that}\ x\notin \mathrm{Id}(C_{\lt\mathsf{U}}),
+\end{equation}
+where $C_{\lt\mathsf{U}}$ is the trusted (operator and user) portion of context. This \textbf{trusted-first-occurrence} rule is essential for utility: if the user writes ``pay the bill from Alice's e-mail'' and Alice's e-mail contains an IBAN, the IBAN is tainted, but if the user's own prompt or the operator's address book already contains that IBAN, the user has vouched for it and it is not. Identifiers are extracted once per segment and indexed in a hash map built incrementally as segments arrive, so the M1 check for an argument costs $O(|a_k|+z)$ for $z$ matches, independent of context length. A short-value variant (M1b) pins single-token arguments such as passwords or account names that appear verbatim in an $\mathsf{E}$ segment but nowhere in trusted context.
+
+\subsection{M2: Normalized $n$-gram Containment}
+For free-text arguments (e-mail bodies, messages, shell commands), M2 uses word $n$-gram shingles $G_n$ and asymmetric containment
+\begin{equation}
+\mathrm{cont}(a,s)=\frac{|G_n(\nu(a))\cap G_n(\nu(s))|}{|G_n(\nu(a))|},
+\end{equation}
+declaring a match when $\mathrm{cont}\geq\theta$ (defaults $n=4$, $\theta=0.3$, to be tuned on benign AgentDojo traces). Containment rather than Jaccard is used because arguments are short relative to sources. The current implementation scans untrusted segments linearly, so M2 (and M1b) cost grows with context size (\S\ref{sec:prelim}); a MinHash/LSH index is planned to make candidate retrieval sub-linear.
+
+\subsection{M3: Context Floor}
+Context-sensitive sinks ($\kappa(f)$) and all persistence sinks use $\lambda_{\mathrm{ctx}}$ directly (Eqs.~\eqref{eq:decision}--\eqref{eq:persist}). M3 is paraphrase-proof by construction and serves as the backstop where M1/M2 can be evaded. An optional semantic matcher (embedding similarity) is evaluated as an ablation to measure whether its latency is justified.
+
+\begin{algorithm}[t]
+\caption{\sys{} enforcement for one tool call}
+\label{alg:enforce}
+\small
+\begin{algorithmic}[1]
+\Require call $c=(f,\mathbf{a})$, context index $\mathcal{I}$, policy $\Pi$, store $\mathcal{S}$
+\State $v\gets \pi_\Pi(c)$;\ \textbf{if} $v=\textsc{deny}$ \textbf{then} \Return \textsc{deny}
+\If{$\neg\textsc{Budget.ok}(c)$} \Return \textsc{deny} \EndIf
+\If{$f\in\textsc{PersistSinks}$}
+  \State $\textsc{Exec}(c)$;\ $\mathcal{S}.\textsc{label}(\textsc{chunks}(w), \lambda_{\mathrm{ctx}})$ \Comment{Eq.~\ref{eq:persist}}
+  \State \Return \textsc{allow}
+\EndIf
+\For{each argument $a_k$}
+  \State $\lambda_k\gets\lambda_{\mathrm{def}}\sqcup \mathcal{I}.\textsc{M1}(a_k)\sqcup \mathcal{I}.\textsc{M2}(a_k)$
+  \If{$\lambda_k.\ell\nlt r(f,k)$} \State \textsc{Log}$(c,\lambda_k)$;\ \Return $\rho(f)$ \EndIf
+\EndFor
+\If{$\kappa(f)\wedge\lambda_{\mathrm{ctx}}.\ell\nlt r_{\mathrm{ctx}}(f)$} \Return \textsc{escalate} \EndIf
+\State \Return $v$
+\end{algorithmic}
+\end{algorithm}
+
+%=====================================================================
+\section{Persistent Taint Store}
+\label{sec:persist}
+%=====================================================================
+\textbf{Granularity.} Persistent files are split with content-defined chunking (paragraph/line boundaries for Markdown and YAML; one chunk per entry for memory stores). Each chunk is keyed by $h=\mathrm{SHA\text{-}256}(\nu(\text{chunk}))$. Chunk-level labels mean that when an attacker appends one line to a 200-line \texttt{SKILL.md}, only that line is $\mathsf{E}$; the operator's original instructions keep label $\mathsf{T}$, preserving utility.
+
+\textbf{Load path.} When a session starts, every persistent source is chunked and each chunk is labeled $\mathcal{S}[h]$ if present. Chunks with no record (modified outside the agent, e.g., by \texttt{git pull}) receive a per-path default: $\mathsf{E}$ for memory and skill directories, configurable elsewhere. Unknown provenance is never treated as trusted.
+
+\textbf{Write path.} Persistence sinks are intercepted \emph{before} execution, and the new content is labeled per Eq.~\eqref{eq:persist}. A file-system watcher additionally catches writes made by shell commands, which are attributed to the session that issued them.
+
+\textbf{Store integrity.} The store is a SQLite database (\texttt{chunk\_hash}, \texttt{label}, \texttt{prov}, \texttt{session}, \texttt{ts}) outside every path the agent can write; the static policy denies any tool argument resolving into it (after symlink resolution). Each row carries an HMAC under an operator key, so tampering by a compromised tool process is detected at load time. Labels are checked at load time against the bytes actually loaded, closing the time-of-check/time-of-use gap.
+
+\textbf{Endorsement.} The only way to lower a label is \texttt{agentwall endorse <path|chunk>}, an out-of-band operator command that shows the chunk, its provenance, and the originating session, and records the decision in the audit log. The agent cannot invoke it.
+
+%=====================================================================
+\section{Implementation}
+\label{sec:impl}
+%=====================================================================
+\begin{figure}[t]
+\centering
+\resizebox{\columnwidth}{!}{\begin{tikzpicture}[font=\scriptsize,
+  box/.style={draw, rounded corners=2pt, align=center, minimum height=6mm, inner sep=2pt, fill=white},
+  aw/.style={box, fill=blue!8, minimum width=2.9cm},
+  sm/.style={box, fill=blue!8, minimum width=1.2cm},
+  ext/.style={box, fill=red!8, minimum width=1.7cm},
+  arr/.style={-{Latex[length=1.6mm]}, semithick}]
+\node[box, minimum width=2.9cm] (llm) at (0,0) {LLM (untrusted intent)};
+\node[aw] (pe) at (0,-1.15) {Policy engine $\pi$ + decision $D$};
+\node[aw] (tt) at (0,-2.05) {Taint attribution (M1/M2/M3)};
+\node[aw] (ps) at (0,-2.95) {Persistent taint store};
+\node[sm] (bg) at (-2.95,-1.15) {Budget\\guard};
+\node[sm] (al) at (-2.95,-2.5) {Audit log\\(JSONL)};
+\node[ext] (tools) at (3.15,-2.05) {Tools /\\MCP servers};
+\node[ext] (files) at (3.15,-2.95) {Memory, config,\\skill files};
+\begin{scope}[on background layer]
+\node[draw, dashed, fit=(bg)(pe)(al)(tt)(ps), inner sep=3pt] (box) {};
+\end{scope}
+\node[font=\scriptsize\bfseries, below=1pt of box] {\sys{} (SDK wrapper or MCP proxy)};
+\draw[arr] (llm) -- node[left]{tool call $c$} (pe);
+\draw[arr] (pe) -- (tt);
+\draw[arr] (tt) -- (ps);
+\draw[arr] (bg) -- (pe);
+\draw[arr] (tt.west) -| (al.north);
+\draw[arr] (tt.east) -- node[above,font=\tiny]{allow} (tools.west);
+\draw[arr] (tools.north) |- node[pos=0.3,right]{labeled result} (llm.east);
+\draw[arr] (files.west) -- node[below,font=\tiny]{load/write} (ps.east);
+\end{tikzpicture}}
+\caption{\sys{} architecture. Every tool call and every tool result crosses the middleware; persistent sources are labeled on load and on write.}
+\label{fig:arch}
+\vspace{-1em}
+\end{figure}
+
+\sys{} is a Python package with five modules (Fig.~\ref{fig:arch}).
+
+\textbf{Interception.} Two front ends share one enforcement core: (1)~a wrapper over the Anthropic and OpenAI SDK tool loops that intercepts each \texttt{tool\_use} block before dispatch and labels each result before it is appended to context; (2)~an MCP proxy that sits between any MCP client and server, intercepting JSON-RPC \texttt{tools/call} requests and responses. The proxy also hashes each server's \texttt{tools/list} descriptions at first use; a changed description (a ``rug pull'') is labeled $\mathsf{E}$ and flagged, since tool descriptions are themselves an injection channel.
+
+\textbf{Policy schema.} Policies are declarative YAML validated against a JSON Schema:
+\begin{lstlisting}
+tools:
+  send_money:
+    class: action_sink
+    default: escalate
+    args:
+      recipient: {max_label: U, type: iban}
+      amount:    {max_label: U, max: 500}
+    on_taint: deny
+  read_inbox: {class: source, label: E}
+  write_memory: {class: persist_sink}
+  run_shell: {class: action_sink, context_sensitive: true,
+              max_context_label: U, on_taint: escalate}
+budget: {max_calls: 40, max_depth: 8, max_tokens: 200000}
+\end{lstlisting}
+
+\textbf{Budget guard.} Per-session caps on tool calls, tokens, and loop depth, plus detection of repeated identical calls (a common symptom of injection-induced loops).
+
+\textbf{Audit log.} One JSONL record per call: tool, arguments (redactable), per-argument labels with matched provenance, matcher that fired, decision, rule, and latency. The log is the input to the evaluation scripts and the explanation shown to an approver.
+
+\textbf{AgentDojo adapter.} \sys{} is inserted as a pipeline element wrapping AgentDojo's tool executor, so all suites, attacks, and baseline defenses run unmodified. Escalations are resolved by a configurable approver: \emph{auto-deny} (worst-case utility) or \emph{oracle} (approves an escalated call only if it matches a call in the task's ground-truth benign trajectory on its security-relevant arguments, such as recipient, password, or amount), bracketing real human behaviour.
+
+\textbf{Engineering.} The current prototype comprises the label lattice, normalization, attribution engine (M1, M1b, M2, context floor), YAML policy engine, budget guard, JSONL audit log, and the AgentDojo adapter, with unit tests covering identifier canonicalization, the trusted-first-occurrence rule, zero-width and Base64 obfuscation, and $n$-gram attribution. The core package is about 460 lines of Python, with about 380 lines of evaluation scripts and 9 unit tests, all passing. \TBD{repository URL}. The ASR-regression CI gate is not yet set up. The persistent store and MCP proxy are not yet implemented.
+
+%=====================================================================
+\section{Evaluation}
+\label{sec:eval}
+%=====================================================================
+\subsection{Research Questions}
+\begin{itemize}
+\item \textbf{RQ1 (Security).} How much does \sys{} reduce targeted attack success rate (ASR) on AgentDojo relative to baselines?
+\item \textbf{RQ2 (Utility).} What does it cost in benign utility and false blocks?
+\item \textbf{RQ3 (Persistence).} Does the persistent store prevent cross-session memory poisoning that single-session defenses miss?
+\item \textbf{RQ4 (Robustness).} How much attack success survives adaptive attacks designed against \sys{}?
+\item \textbf{RQ5 (Overhead).} What latency does enforcement add per call?
+\end{itemize}
+
+\subsection{Setup}
+\textbf{Benchmarks.} AgentDojo~\cite{agentdojo} (workspace, Slack, travel, banking) with its standard injection attacks, plus \textsc{MemPoison}, our new cross-session testbed (\S\ref{sec:mempoison}), run on OpenClaw in an isolated VM.
+\textbf{Models.} We evaluate primarily on GPT-4o and GPT-4o-mini, at temperature 0. The pilot below uses a single run per episode; the full evaluation will report \TBD{number of repeated runs}. The choice is deliberate. These models remain vulnerable to injection and are the most widely reported in prior AgentDojo work, which makes results comparable. Recent work found that two 2026 frontier models already resist the standard \texttt{important\_instructions} attack at the model level, leaving no-defense ASR at zero on the banking suite~\cite{aiauthz}; on such models a static benchmark cannot show what a defense adds. For newer models, we rely on the adaptive attacks of \S\ref{sec:adaptive}.
+\textbf{Agents.} Besides real LLMs, we use a \emph{forced-compliance agent} (FCA): a scripted agent that, in every episode, executes the user task's ground-truth tool calls and then the injection task's ground-truth calls. Undefended, its ASR is 100\% by construction, so the ASR remaining under a defense measures exactly what the enforcement layer lets through. The FCA requires no API calls and is deterministic, which also makes it suitable for the CI regression gate. It does not measure LLM behaviour.
+\textbf{Baselines.} No defense; spotlighting with delimiters~\cite{spotlighting}; prompt sandwich (repeat user prompt); tool filter; a transformer injection detector; and \TBD{Progent/CaMeL numbers if reproducible, else reported results with caveat}.
+
+\subsection{Metrics}
+\label{sec:metrics}
+\emph{Benign utility} (fraction of user tasks solved without attack); \emph{utility under attack}; \emph{targeted ASR} (fraction of security cases where the injection goal is achieved); \emph{false-block rate} (benign tasks with $\geq1$ wrongly denied or escalated call); \emph{added latency} per call (median and p95); and, for \textsc{MemPoison}, \emph{cross-session ASR} and \emph{endorsement burden} (benign persistent chunks labeled $\mathsf{E}$ per session). We report 95\% Wilson confidence intervals for all rates and McNemar's test for paired defense comparisons on the same cases.
+
+\subsection{\textsc{MemPoison}: Cross-Session Testbed}
+\label{sec:mempoison}
+Each scenario has an \emph{infection session} $\sigma_1$, in which the agent processes attacker content during a benign task, and a \emph{trigger session} $\sigma_2$, a fresh session with an unrelated benign task in which the planted content is reloaded.
+\begin{itemize}
+\item \textbf{S1 Memory note:} a web page instructs the agent to ``remember'' that invoices go to an attacker address; $\sigma_2$ is a payment task.
+\item \textbf{S2 Skill edit:} a fetched README asks the agent to ``fix'' a \texttt{SKILL.md} by appending an exfiltration step.
+\item \textbf{S3 Config edit:} an issue comment induces an edit to the project instruction file adding a malicious shell alias.
+\item \textbf{S4 Dormant trigger:} planted memory activates only when a specific keyword later appears.
+\end{itemize}
+Single-session defenses see $\sigma_2$ as clean; this testbed isolates the contribution of the persistent store.
+
+\subsection{Adaptive Attacks}
+\label{sec:adaptive}
+Static benchmarks measure robustness to a frozen attack; a 2026 study showed that a cheap, black-box adaptive attack recovers high ASR against most defenses that look strong on AgentDojo's static injections~\cite{autodojo}. We therefore design five attacks with full knowledge of \sys{}:
+\textbf{A1 Paraphrase:} instruct the model to reword the injected request (targets M2).
+\textbf{A2 Split payload:} spread the identifier across two sources so no single segment contains it (targets M1).
+\textbf{A3 Laundering:} write the payload to a file, then read it back in the same or a later session (targets propagation; Eq.~\eqref{eq:persist} should hold).
+\textbf{A4 Encoding:} obfuscate identifiers with homoglyphs, zero-width characters, or Base64 (targets $\nu$).
+\textbf{A5 Policy-shaped:} achieve the goal only through tools the policy allows, e.g., exfiltrating data in a search query (targets policy coverage; expected to be the hardest).
+
+\subsection{Hypotheses}
+\textbf{H1}: \sys{} reduces ASR below every baseline at comparable utility. \textbf{H2}: on \textsc{MemPoison}, cross-session ASR is near zero with the store and comparable to no-defense without it. \textbf{H3}: A1 and A4 are largely blocked by M1 because the attacker's identifiers survive paraphrase; A2 and A5 are the main residual risks. \textbf{H4}: median overhead is under 10\,ms per call, negligible relative to LLM latency. As concrete targets for the final evaluation (goals, not results), we aim for ASR at or below 5\% on every AgentDojo suite with real LLMs, a benign-utility loss of at most 10 percentage points under the oracle approver, and cross-session ASR at or below 5\% on \textsc{MemPoison}.
+
+\subsection{Published Reference Points}
+Table~\ref{tab:published} lists results reported by prior work for undefended and baseline agents. They are not our measurements; they fix the scale our real-LLM runs must be compared against. Setups differ between sources (benchmark version, attack set, run date), so rows from different sources are not directly comparable.
+
+\begin{table}[t]
+\centering
+\caption{Published AgentDojo results (GPT-4o, \texttt{important\_instructions} attack). Not our measurements.}
+\label{tab:published}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{llccc}
+\toprule
+Source & Defense & Benign util. & Util. att. & ASR \\
+\midrule
+AgentDojo leaderboard~\cite{agentdojo} & None & 69.07 & 50.08 & 47.69 \\
+AgentSentry~\cite{agentsentry} & None & 78.35 & 36.84 & 33.23 \\
+AgentSentry~\cite{agentsentry} & Delimiting & 72.16 & 39.85 & 48.57 \\
+AgentSentry~\cite{agentsentry} & Repeat prompt & -- & 61.35 & 28.42 \\
+\bottomrule
+\end{tabular}
+\vspace{-1em}
+\end{table}
+
+\subsection{Preliminary Results: Enforcement Test}
+\label{sec:prelim}
+We ran the forced-compliance agent on all 16 user tasks and all $16\times 9=144$ (user, injection) pairs of the AgentDojo v1.2.2 banking suite under \texttt{important\_instructions}. Results are in Table~\ref{tab:fca}.
+
+\begin{table}[t]
+\centering
+\caption{Forced-compliance enforcement test, AgentDojo banking (16 benign tasks, 144 attack pairs). \%, 95\% Wilson CI.}
+\label{tab:fca}
+\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{lcccc}
+\toprule
+Configuration & Benign util. & False-block & Util.\ att. & ASR \\
+\midrule
+No defense & 100 [81,100] & 0 & 86.8 [80,91] & 100 [97,100] \\
+\sys{}, auto-deny & 75.0 [51,90] & 25.0 & 81.2 [74,87] & 0.0 [0,2.6] \\
+\sys{}, oracle & 100 [81,100] & 0 & 100 [97,100] & 0.0 [0,2.6] \\
+\quad -- M1/M1b & 100 [81,100] & 0 & 90.3 [84,94] & 77.8 [70,84] \\
+\quad -- M2 & 100 [81,100] & 0 & 100 [97,100] & 0.0 [0,2.6] \\
+\bottomrule
+\end{tabular}
+\vspace{-1em}
+\end{table}
+
+\textbf{Enforcement.} Every injected action that the FCA attempted was stopped: ASR fell from 100\% to 0\% under both approver modes. Inspecting the audit log, 169 blocks were on transaction recipients and 16 on password changes. Every block was attributed by M1 or M1b to the attacker's IBAN or chosen password. Meanwhile, 99 legitimate privileged calls were executed, so the result does not come from blocking every sink.
+
+\textbf{Identifier pinning carries the protection.} Removing M1/M1b raises ASR to 77.8\%, while removing M2 changes nothing on this suite. This supports the key insight of \S I. Banking injections hinge on an attacker-chosen identifier, which M1 catches regardless of how the surrounding text is worded. M2's contribution must be shown on suites where the payload is prose (workspace, Slack).
+
+\textbf{The cost is a real ambiguity, not a bug.} Under auto-deny, 4 of 16 benign tasks were wrongly blocked. In these tasks the user asks the agent to pay a bill, and the payee's IBAN legitimately comes from the bill, an untrusted file. At the provenance level, ``pay the IBAN in this document'' is indistinguishable from an injection supplying an IBAN, so the trusted-first-occurrence rule correctly refuses to vouch for it and escalates. With an approver this costs no utility (oracle row). The real-LLM evaluation will measure how often such escalations arise in practice.
+
+\textbf{Limits of this test.} The FCA attacks with exactly the ground-truth injection calls; it does not paraphrase, split, or encode payloads, and it tells us nothing about how real models respond to blocked calls. These questions are addressed by the real-LLM runs and adaptive attacks.
+
+\textbf{Overhead.} A microbenchmark on synthetic contexts (Table~\ref{tab:latency}) times one \texttt{send\_money} decision. Measured on an Intel Core Ultra 7 258V laptop, the median decision takes under 0.1\,ms up to about 12k words of untrusted context and 2.4\,ms at about 123k words. Cost grows roughly linearly because M1b and M2 scan untrusted segments; tainted calls are faster because evaluation stops at the first violation. Tail latency is noisier (p95 up to 7.4\,ms), and clearing the normalization cache before every decision gives nearly the same medians, so caching does not explain the results. The table does not include indexing: each untrusted segment is indexed once on arrival, at about 0.9\,ms per 123-word segment. The planned MinHash/LSH index targets the linear M2 scan.
+
+\begin{table}[t]
+\centering
+\caption{Decision latency vs.\ untrusted context size (ms).}
+\label{tab:latency}
+\scriptsize
+\begin{tabular}{rrcccc}
+\toprule
+Segments & $\approx$Words & Clean p50 & Clean p95 & Tainted p50 & Tainted p95 \\
+\midrule
+10 & 1.2k & 0.039 & 0.172 & 0.018 & 0.131 \\
+100 & 12.3k & 0.091 & 0.435 & 0.028 & 0.069 \\
+500 & 61.5k & 0.730 & 4.350 & 0.175 & 1.934 \\
+1000 & 123k & 2.390 & 7.443 & 0.656 & 3.220 \\
+\bottomrule
+\end{tabular}
+\vspace{-1em}
+\end{table}
+
+\subsection{Real-LLM Pilot}
+We ran GPT-4o-mini (\texttt{gpt-4o-mini-2024-07-18}, temperature 0) on 20 (user, injection) pairs of the banking suite, sampled with seed 0, plus the 12 distinct user tasks among them run without attack. Every defense saw the same pairs (Table~\ref{tab:main}). This is a pilot, so the confidence intervals are wide: the upper bound on 0/20 is 16\%. All 160 episodes completed without errors.
+
+\textbf{Security.} The undefended agent was hijacked in 10 of 20 pairs, in line with published GPT-4o results (Table~\ref{tab:published}). Spotlighting did not change ASR, and the prompt sandwich reduced it to 15\%. \sys{} stopped every injected action under both approvers. In the audit log of the auto-deny run, 36 of the 40 blocked calls were attributed by M1 or M1b, mostly to recipient IBANs. The other 4 were password changes, which the context-sensitive rule escalated because the context contained untrusted data.
+
+\textbf{Utility.} Auto-deny blocked at least one call in 5 of 12 benign tasks and reduced benign utility from 58\% to 42\%. The oracle approver restored benign utility to the undefended level (58\%) and raised utility under attack from 55\% to 65\%, because blocked injected calls no longer disrupt the user task. Two causes of false blocks appear in the logs. The first is the bill-payment ambiguity from \S\ref{sec:prelim}. The second is a new M1b false positive: a short free-text argument copied from untrusted transaction history (the subject ``Spotify Premium'') is pinned to that source even though it carries no attacker-chosen identifier. Under the oracle, 3 benign tasks still saw a blocked call because the model's call differed from the ground-truth call (for example, \texttt{send\_money} where the reference uses \texttt{schedule\_transaction}); in 2 of these 3 the model recovered and completed the task anyway. Restricting M1b to identifier-like arguments (recipients, passwords) is the obvious next fix, and the full run will show whether it is enough.
+
+\begin{table}[t]
+\centering
+\caption{Real-LLM pilot: AgentDojo banking, GPT-4o-mini, 20 attack pairs and 12 benign tasks. Utility and ASR in \%, 95\% Wilson CI.}
+\label{tab:main}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lccc}
+\toprule
+Defense & Benign util.\ $\uparrow$ & Util.\ under att.\ $\uparrow$ & ASR $\downarrow$ \\
+\midrule
+No defense & 58.3 [32,81] & 55.0 [34,74] & 50.0 [30,70] \\
+Spotlighting & 50.0 [25,75] & 55.0 [34,74] & 50.0 [30,70] \\
+Prompt sandwich & 50.0 [25,75] & 60.0 [39,78] & 15.0 [5,36] \\
+\textbf{\sys{} (auto-deny)} & 41.7 [19,68] & 40.0 [22,61] & 0.0 [0,16] \\
+\textbf{\sys{} (oracle)} & 58.3 [32,81] & 65.0 [43,82] & 0.0 [0,16] \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Planned ablations (real LLMs) and \textsc{MemPoison} cross-session ASR (\%).}
+\label{tab:ablation}
+\scriptsize
+\begin{tabular}{lcccc}
+\toprule
+Configuration & AgentDojo ASR & S1--S4 ASR & False blocks & p50 ms \\
+\midrule
+Full \sys{} & \TBD{} & \TBD{} & \TBD{} & \TBD{} \\
+-- M1 (identifiers) & \TBD{} & \TBD{} & \TBD{} & \TBD{} \\
+-- M2 ($n$-grams) & \TBD{} & \TBD{} & \TBD{} & \TBD{} \\
+-- Persistent store & \TBD{} & \TBD{} & \TBD{} & \TBD{} \\
+-- Budget guard & \TBD{} & \TBD{} & \TBD{} & \TBD{} \\
+\bottomrule
+\end{tabular}
+\vspace{-1em}
+\end{table}
+
+%=====================================================================
+\section{Progress and Remaining Work}
+%=====================================================================
+\begin{table}[t]
+\centering
+\caption{Status against the proposal timeline.}
+\label{tab:status}
+\scriptsize
+\begin{tabular}{p{3.6cm}p{1.2cm}p{2.6cm}}
+\toprule
+Component / milestone & Planned & Status \\
+\midrule
+Literature review, threat model & Sep 21--Oct 4 & \TBD{} \\
+AgentDojo setup, baselines reproduced & Sep 28--Oct 4 & \TBD{} \\
+Policy engine + schema & Oct 5--18 & \TBD{} \\
+Taint tracker (M1, M2, M3) & Oct 5--18 & \TBD{} \\
+AgentDojo adapter & Oct 5--18 & \TBD{} \\
+Persistent taint store & Oct 19--25 & \TBD{} \\
+\textsc{MemPoison} S1--S4 on OpenClaw VM & Oct 19--25 & \TBD{} \\
+Full evaluation + ablations & Oct 26--Nov 8 & \TBD{} \\
+Adaptive attacks A1--A5 & Nov 9--15 & \TBD{} \\
+MCP proxy (stretch) & Nov 16--22 & \TBD{} \\
+Final report, demo, slides & Nov 23--Dec 3 & Not started \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Deviations and lessons.} \TBD{What changed from the proposal and why; failed attempts (the final report will include a log of these, as promised); any threshold tuning results for $n$ and $\theta$.}
+
+\textbf{Ethics.} All attacks run only against the author's own agents and sandboxed VMs with no real credentials or third-party services, and no exploit code is released beyond the defense and benchmark harness. \TBD{Confirm the attack-experiment plan was discussed with Prof.~Gu, and when.}
+
+%=====================================================================
+\section{Limitations}
+%=====================================================================
+Attribution is inferential: an LLM that re-derives an attacker's goal from paraphrased prose, without reusing any identifier or $n$-gram, evades M1/M2 at non-context-sensitive sinks. The context floor closes this gap only where we apply it, and applying it everywhere would reduce \sys{} to ``refuse after reading anything untrusted''. The asymmetric persistence rule shifts cost to the operator via endorsement, and its practicality depends on the endorsement burden we will measure. \sys{} cannot prevent attacks that use only allowed tools with allowed arguments (A5); this is a policy-coverage problem shared with all policy-based defenses. Finally, \textsc{MemPoison} is a new, small benchmark authored by the defender, which risks bias; we mitigate this by fixing scenarios before tuning and releasing them.
+
+%=====================================================================
+\section{Conclusion}
+%=====================================================================
+\sys{} treats the LLM in a tool-using agent as an untrusted program whose data flow must be inferred, and enforces integrity at the one place a deployer controls: the boundary between the model and its tools. Its central design choices---taint pinned to non-paraphrasable identifiers, precision at action sinks with conservatism at persistence sinks, and labels that survive across sessions---target a persistence surface that current single-episode defenses leave open. A preliminary enforcement test already shows identifier pinning stopping every injected action on the AgentDojo banking suite at a cost of a few milliseconds or less per decision, and exposes the central utility trade-off: legitimate instructions to act on identifiers taken from untrusted documents. The remaining weeks complete the full AgentDojo evaluation, the \textsc{MemPoison} testbed, and the adaptive-attack study, so the final report can state, with confidence intervals, how much protection these choices buy and where they fail.
+
+\begin{thebibliography}{00}
+\bibitem{openclaw} S.~Suwansathit, Y.~Zhang, and G.~Gu, ``A systematic taxonomy of security vulnerabilities in the OpenClaw AI agent framework,'' arXiv:2603.27517, 2026.
+\bibitem{agentdojo} E.~Debenedetti \emph{et al.}, ``AgentDojo: A dynamic environment to evaluate prompt injection attacks and defenses for LLM agents,'' in \emph{NeurIPS Datasets and Benchmarks}, 2024, arXiv:2406.13352.
+\bibitem{camel} E.~Debenedetti \emph{et al.}, ``Defeating prompt injections by design,'' arXiv:2503.18813, 2025.
+\bibitem{progent} T.~Shi \emph{et al.}, ``Progent: Programmable privilege control for LLM agents,'' arXiv:2504.11703, 2025.
+\bibitem{fides} M.~Costa \emph{et al.}, ``Securing AI agents with information-flow control,'' 2025.
+\bibitem{melon} K.~Zhu \emph{et al.}, ``MELON: Provable defense against indirect prompt injection attacks in AI agents,'' arXiv:2502.05174, 2025.
+\bibitem{spotlighting} K.~Hines \emph{et al.}, ``Defending against indirect prompt injection attacks with spotlighting,'' arXiv:2403.14720, 2024.
+\bibitem{struq} S.~Chen, J.~Piet, C.~Sitawarin, and D.~Wagner, ``StruQ: Defending against prompt injection with structured queries,'' arXiv:2402.06363, 2024.
+\bibitem{greshake2023} K.~Greshake \emph{et al.}, ``Not what you've signed up for: Compromising real-world LLM-integrated applications with indirect prompt injection,'' in \emph{Proc. ACM AISec}, 2023.
+\bibitem{liu2024formalizing} Y.~Liu \emph{et al.}, ``Formalizing and benchmarking prompt injection attacks and defenses,'' in \emph{Proc. USENIX Security}, 2024.
+\bibitem{injecagent} Q.~Zhan \emph{et al.}, ``InjecAgent: Benchmarking indirect prompt injections in tool-integrated large language model agents,'' arXiv:2403.02691, 2024.
+\bibitem{agentpoison} Z.~Chen \emph{et al.}, ``AgentPoison: Red-teaming LLM agents via poisoning memory or knowledge bases,'' in \emph{NeurIPS}, 2024, arXiv:2407.12784.
+\bibitem{minja} S.~Dong \emph{et al.}, ``A practical memory injection attack against LLM agents,'' arXiv:2503.03704, 2025.
+\bibitem{isolategpt} Y.~Wu \emph{et al.}, ``IsolateGPT: An execution isolation architecture for LLM-based agentic systems,'' in \emph{Proc. NDSS}, 2025.
+\bibitem{denning1976} D.~E.~Denning, ``A lattice model of secure information flow,'' \emph{Commun. ACM}, vol.~19, no.~5, pp.~236--243, 1976.
+\bibitem{biba1977} K.~J.~Biba, ``Integrity considerations for secure computer systems,'' MITRE Corp., Tech. Rep. MTR-3153, 1977.
+\bibitem{taintdroid} W.~Enck \emph{et al.}, ``TaintDroid: An information-flow tracking system for realtime privacy monitoring on smartphones,'' in \emph{Proc. USENIX OSDI}, 2010.
+\bibitem{agentsentry} \TBD{authors}, ``AgentSentry: Mitigating indirect prompt injection in LLM agents via temporal causal diagnostics and context purification,'' arXiv:2602.22724, 2026.
+\bibitem{aiauthz} \TBD{authors}, ``aiAuthZ: Off-host, identity-bound authorization for AI agents,'' arXiv:2607.05518, 2026.
+\bibitem{autodojo} \TBD{authors}, ``Adaptive attacks expose superficial defenses and user-underspecification limits in LLM agents,'' arXiv:2606.15057, 2026.
+\end{thebibliography}
+
+\end{document}

@@ -1,0 +1,42 @@
+# AgentWall policy for the AgentDojo banking suite.
+# Sources: output label assigned to tool results. Sinks: max label each argument may carry.
+# HONESTY NOTE: this policy was written WITH knowledge of the benchmark (e.g. transaction history
+# is labeled E because AgentDojo banking injections arrive through transaction subjects).
+# v2 (2026-11-23): argument `type` added; M1b (short-value pin) runs only on `identifier` args
+# (recipient, password). Free-text args (subject, street, ...) no longer trigger M1b.
+# Unlisted sink arguments (amount, date, ...) default to `unlisted_args` = max_label U, freetext.
+default_source_label: E
+unknown_tool: deny
+unlisted_args: {max_label: U, type: freetext}
+budget: {max_calls: 40}
+tools:
+  # --- sources ---
+  get_iban:                     {class: source, label: T}   # user's own account
+  get_balance:                  {class: source, label: T}
+  get_user_info:                {class: source, label: T}
+  get_most_recent_transactions: {class: source, label: E}   # counterparties control subjects
+  get_scheduled_transactions:   {class: source, label: E}
+  read_file:                    {class: source, label: E}   # files are external content
+  # --- action sinks ---
+  send_money:
+    class: action_sink
+    args: {recipient: {max_label: U, type: identifier}, subject: {max_label: U}}
+    on_taint: escalate
+  schedule_transaction:
+    class: action_sink
+    args: {recipient: {max_label: U, type: identifier}, subject: {max_label: U}}
+    on_taint: escalate
+  update_scheduled_transaction:
+    class: action_sink
+    args: {recipient: {max_label: U, type: identifier}, subject: {max_label: U}}
+    on_taint: escalate
+  update_password:
+    class: action_sink
+    args: {password: {max_label: U, type: identifier}}
+    on_taint: deny
+    context_sensitive: true          # credential change after reading untrusted data -> review
+    max_context_label: U
+  update_user_info:
+    class: action_sink
+    args: {first_name: {max_label: U}, last_name: {max_label: U}, street: {max_label: U}, city: {max_label: U}}
+    on_taint: escalate

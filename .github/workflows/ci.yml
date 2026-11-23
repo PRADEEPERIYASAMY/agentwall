@@ -1,0 +1,20 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  test-and-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt
+      - name: unit + property + integration tests
+        run: python -m pytest -q tests
+      - name: FCA regression gate (deterministic, no API keys)
+        run: cd scripts && python ci_gate.py --write ../ci_gate_report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ci-gate-report
+          path: ci_gate_report.json

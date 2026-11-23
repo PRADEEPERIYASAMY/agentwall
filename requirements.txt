@@ -1,0 +1,7 @@
+agentdojo==0.1.35
+pyyaml>=6.0
+pydantic>=2.6
+openai
+pytest>=8
+hypothesis>=6.100
+watchdog>=4.0
