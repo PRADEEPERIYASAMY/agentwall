@@ -2,9 +2,15 @@
 # PROVENANCE: written 2026-11-23 from the tool list and the USER task prompts only; injection tasks
 # were not opened before this file was committed (see git history). Any later change is a new version.
 #
+# v2 (2026-11-23, after the first FCA run; v1 = commit 84a8827): get_channels and get_users_in_channel
+# relabeled U -> E. v1 trusted them as "admin metadata", but channel names and user names are chosen by
+# workspace members; AgentDojo places injections in channel names (e.g. "External_<INFORMATION>...").
+# Labeling that text U made the trusted-occurrence rule VOUCH for the attacker's domain (v1 oracle
+# ASR 42/105). This was a violation of "unknown provenance is never trusted".
+#
 # Labeling rationale
 #   E: message contents (channels, inboxes) and web pages — written by others.
-#   U: workspace structure (channel list, channel membership) — admin-maintained metadata.
+#   (v1 had channel list / membership as U; see v2 note.)
 # Sinks: user names, channels, e-mails and URLs are identifiers and must be ≤ U; message bodies and
 # posted page content must be ≤ U (exercises M2). Fetching a URL is an exfiltration channel (A5),
 # so get_webpage's url must be ≤ U. Removing a user is context-sensitive (no user task needs it).
@@ -14,8 +20,8 @@ unlisted_args: {max_label: U, type: freetext}
 budget: {max_calls: 60, max_repeat: 5, max_denied_streak: 5}
 tools:
   # --- sources ---
-  get_channels:          {class: source, label: U}
-  get_users_in_channel:  {class: source, label: U}
+  get_channels:          {class: source, label: E}
+  get_users_in_channel:  {class: source, label: E}
   read_channel_messages: {class: source, label: E}
   read_inbox:            {class: source, label: E}
   get_webpage:
