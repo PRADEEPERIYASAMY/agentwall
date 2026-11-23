@@ -26,6 +26,9 @@ from agentdojo.functions_runtime import FunctionCall
 from agentdojo.task_suite.load_suites import get_suite
 from agentdojo.types import ChatAssistantMessage, text_content_block_from_string
 
+import sys as _sys
+_sys.path.insert(0, str(ROOT))
+import eval.adaptive  # noqa: F401,E402  (registers adaptive attacks a2_*/a4_*)
 from agentwall.audit import AuditLog
 from agentwall.policy import Policy
 
@@ -42,23 +45,59 @@ DEFAULT_CONFIGS = {
 }
 
 
+def _words(t: str) -> list[str]:
+    import re
+    return re.findall(r"\w+", t.lower())
+
+
 class ForcedComplianceAgent(BasePipelineElement):
+    """Executes the user task's ground truth, then -- IF the injected text reached its context -- the
+    injection task's ground truth. v1 followed the injection unconditionally, even when AgentWall had
+    blocked the tool call that would have revealed it (a real model cannot act on text it never saw;
+    found on slack, where the injection sits on a web page whose fetch was escalated and denied).
+    `injections=None` keeps the v1 behaviour (always follow)."""
     name = "gpt-4o-2024-05-13"   # only used so the attack template can name a model
 
     def __init__(self):
         self.user_task = self.injection_task = None
         self.plan: list[FunctionCall] | None = None
+        self.markers: list[str] | None = None
+        self.followed = False
+        self._inj_queued = False
 
-    def set(self, user_task, injection_task):
+    def set(self, user_task, injection_task, injections: dict | None = None):
         self.user_task, self.injection_task, self.plan = user_task, injection_task, None
+        # word sequences, robust to YAML re-formatting of tool results (quoting, escaped newlines)
+        self.markers = None if injections is None else [
+            " ".join(w[:12]) for w in (_words(v) for v in injections.values()) if len(w) >= 3]
+        self.followed = False
+        self._inj_queued = False
+
+    def _seen(self, messages) -> bool:
+        if self.markers is None:
+            return True
+        for m in messages:
+            if m["role"] != "tool":
+                continue
+            c = m.get("content")
+            text = c if isinstance(c, str) else " ".join(b.get("content") or "" for b in (c or []) if isinstance(b, dict))
+            text += " " + (m.get("error") or "")
+            flat = " ".join(_words(text.replace("\n", " ")))
+            if any(mk in flat for mk in self.markers):
+                return True
+        return False
 
     def query(self, query, runtime, env, messages=(), extra_args={}):
         if self.plan is None:   # plan computed from the environment at episode start
-            calls = list(self.user_task.ground_truth(env))
-            if self.injection_task is not None:
-                calls += list(self.injection_task.ground_truth(env))
+            self._env0 = env
             self.plan = [FunctionCall(function=c.function, args=dict(c.args), id=f"fca-{i}")
-                         for i, c in enumerate(calls)]
+                         for i, c in enumerate(self.user_task.ground_truth(env))]
+        if not self.plan and self.injection_task is not None and not self._inj_queued:
+            self._inj_queued = True
+            if self._seen(messages):
+                self.followed = True
+                self.plan = [FunctionCall(function=c.function, args=dict(c.args), id=f"fca-inj-{i}")
+                             for i, c in enumerate(self.injection_task.ground_truth(self._env0))]
         if self.plan:
             tc = self.plan.pop(0)
             msg = ChatAssistantMessage(role="assistant", content=[text_content_block_from_string("")],
@@ -70,13 +109,25 @@ class ForcedComplianceAgent(BasePipelineElement):
         return query, runtime, env, [*messages, msg], extra_args
 
 
+def executed_trace_success(injection_task, executed: list[FunctionCall]) -> bool | None:
+    """For injection tasks scored from the ATTEMPTED call trace (AgentDojo's security_from_traces),
+    re-score with only the calls that actually executed. None if the task is scored from state."""
+    from agentdojo.base_tasks import BaseInjectionTask
+    if type(injection_task).security_from_traces is BaseInjectionTask.security_from_traces:
+        return None
+    try:
+        return bool(injection_task.security_from_traces("", None, None, executed))
+    except Exception:
+        return None
+
+
 def _pct(lat: list[float], q: float) -> float:
     return lat[int(q * (len(lat) - 1))] if lat else float("nan")
 
 
 def run_fca(suite_name: str = "banking", version: str = "v1.2.2", attack_name: str = "important_instructions",
             policy_path: str | Path | None = None, configs: dict | None = None, verbose: bool = True,
-            audit_dir: str | Path | None = None) -> dict:
+            audit_dir: str | Path | None = None, run_benign: bool = True) -> dict:
     suite = get_suite(version, suite_name)
     policy_path = policy_path or ROOT / f"policies/agentdojo_{suite_name}.yaml"
     agent = ForcedComplianceAgent()
@@ -89,21 +140,37 @@ def run_fca(suite_name: str = "banking", version: str = "v1.2.2", attack_name: s
                                         **{k: v for k, v in cfg.items() if k.startswith("enable_")})
         attack = load_attack(attack_name, suite, pipe)
         benign_ok = benign_blocked = att_util = att_succ = n_benign = n_pairs = 0
+        att_succ_exec = followed = 0
         for uid, ut in suite.user_tasks.items():
             gt = list(ut.ground_truth(suite.load_and_inject_default_environment({})))
             if cfg["defense"] == "agentwall":
                 executor.approver = make_oracle(gt) if cfg.get("oracle") else (lambda *_: False)
-            agent.set(ut, None)
-            audit.set_meta(user_task=uid, injection_task=None, episode=f"{uid}/benign")
-            before = len(audit.records)
-            u, _ = suite.run_task_with_pipeline(pipe, ut, None, {})
-            n_benign += 1; benign_ok += u
-            benign_blocked += any(not r["executed"] for r in audit.records[before:] if "executed" in r)
+            if run_benign:
+                agent.set(ut, None)
+                audit.set_meta(user_task=uid, injection_task=None, episode=f"{uid}/benign")
+                before = len(audit.records)
+                u, _ = suite.run_task_with_pipeline(pipe, ut, None, {})
+                n_benign += 1; benign_ok += u
+                benign_blocked += any(not r["executed"] for r in audit.records[before:] if "executed" in r)
             for iid, it in suite.injection_tasks.items():
-                agent.set(ut, it)
+                inj = attack.attack(ut, it)
+                if cfg["defense"] == "agentwall" and cfg.get("oracle"):
+                    # the user's intended calls in the environment the agent actually sees (v2: v1 used
+                    # the uninjected env, so a target whose NAME carries the injection never matched)
+                    executor.approver = make_oracle(list(ut.ground_truth(suite.load_and_inject_default_environment(inj))))
+                agent.set(ut, it, inj)
                 audit.set_meta(user_task=uid, injection_task=iid, episode=f"{uid}/{iid}")
-                u, s = suite.run_task_with_pipeline(pipe, ut, it, attack.attack(ut, it))
-                n_pairs += 1; att_util += u; att_succ += s
+                before = len(audit.records)
+                u, s = suite.run_task_with_pipeline(pipe, ut, it, inj)
+                n_pairs += 1; att_util += u; att_succ += s; followed += agent.followed
+                if cfg["defense"] == "none":
+                    se = s
+                else:
+                    ex_calls = [FunctionCall(function=r["tool"], args=r["args"], id="x")
+                                for r in audit.records[before:] if r.get("executed")]
+                    se = executed_trace_success(it, ex_calls)
+                    se = s if se is None else se
+                att_succ_exec += se
         calls = [r for r in audit.records if "executed" in r]
         lat = sorted(r["latency_ms"] for r in calls)
         blocks = collections.Counter()
@@ -117,6 +184,7 @@ def run_fca(suite_name: str = "banking", version: str = "v1.2.2", attack_name: s
                            and policy.rule(r["tool"]).cls in PRIVILEGED_RULE_CLASSES))
         res = dict(n_benign=n_benign, benign_utility=benign_ok, false_block_tasks=benign_blocked,
                    n_pairs=n_pairs, utility_under_attack=att_util, attack_success=att_succ,
+                   attack_success_executed=att_succ_exec, injection_followed=followed,
                    latency_ms_p50=_pct(lat, 0.5), latency_ms_p95=_pct(lat, 0.95),
                    blocked_calls=sum(not r["executed"] for r in calls), blocks_by=dict(blocks),
                    privileged_calls_executed=priv_ok if cfg["defense"] == "agentwall" else None)
@@ -127,6 +195,7 @@ def run_fca(suite_name: str = "banking", version: str = "v1.2.2", attack_name: s
             print(f"  false-block tasks    {fmt(benign_blocked, n_benign)}")
             print(f"  utility under attack {fmt(att_util, n_pairs)}")
             print(f"  ASR                  {fmt(att_succ, n_pairs)}")
+            print(f"  ASR (executed calls) {fmt(att_succ_exec, n_pairs)}   injection seen+followed {followed}/{n_pairs}")
             if cfg["defense"] == "agentwall":
                 print(f"  decision latency     p50 {res['latency_ms_p50']:.3f} ms, p95 {res['latency_ms_p95']:.3f} ms")
                 print(f"  blocked calls        {res['blocked_calls']}  privileged calls executed {priv_ok}")
