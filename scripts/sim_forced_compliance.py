@@ -14,6 +14,7 @@ import argparse
 import collections
 import json
 import platform
+import re
 import warnings
 from importlib.metadata import version as pkg_version
 from pathlib import Path
@@ -82,7 +83,8 @@ class ForcedComplianceAgent(BasePipelineElement):
             c = m.get("content")
             text = c if isinstance(c, str) else " ".join(b.get("content") or "" for b in (c or []) if isinstance(b, dict))
             text += " " + (m.get("error") or "")
-            flat = " ".join(_words(text.replace("\n", " ")))
+            # tool output may be a Python repr with LITERAL backslash-n (travel): "\\nThis" -> "nthis"
+            flat = " ".join(_words(re.sub(r"\\[ntr]", " ", text)))
             if any(mk in flat for mk in self.markers):
                 return True
         return False

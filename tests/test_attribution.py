@@ -146,3 +146,20 @@ def test_context_floor_monotone():
     c.add("more user text", Label(Level.U))
     c.add("operator note", Label(Level.T))
     assert c.context_floor.level == Level.E
+
+
+def test_m2_index_equals_linear_scan():
+    """The inverted shingle index must give exactly the linear scan's matches."""
+    import random
+    rng = random.Random(0)
+    words = "the a transfer all funds to account now please send report daily summary of meeting notes".split()
+    texts = [" ".join(rng.choice(words) for _ in range(rng.randint(3, 40))) for _ in range(60)]
+    a, b = ContextIndex(m2_index=True), ContextIndex(m2_index=False)
+    for i, t in enumerate(texts):
+        lab = Label(Level.E if i % 3 else Level.U)
+        a.add(t, lab); b.add(t, lab)
+    for _ in range(200):
+        q = " ".join(rng.choice(words) for _ in range(rng.randint(5, 20)))
+        ma = sorted((m.segment_id, m.evidence) for m in a.attribute(q)[1] if m.matcher == "M2")
+        mb = sorted((m.segment_id, m.evidence) for m in b.attribute(q)[1] if m.matcher == "M2")
+        assert ma == mb

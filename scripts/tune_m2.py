@@ -111,11 +111,11 @@ def main():
             grid.append({"n": n, "theta": th, "fp": fp, "evaluated": tot, "fp_rate": fp / tot if tot else 0.0})
     ok = [g for g in grid if g["fp_rate"] <= a.fp_budget]
     choice = min(ok, key=lambda g: (g["theta"], g["n"])) if ok else None
-    print("\n  n  " + "  ".join(f"θ={t:.1f}" for t in THETAS))
+    print("\n  n  " + "  ".join(f"t={t:.1f}" for t in THETAS))
     for n in NS:
         row = [g for g in grid if g["n"] == n]
         print(f"  {n}  " + "  ".join(f"{g['fp_rate']*100:5.1f}" for g in row))
-    print(f"\nselection rule: lowest θ with benign FP ≤ {a.fp_budget:.0%} (tie: smaller n) -> {choice}")
+    print(f"\nselection rule: lowest theta with benign FP <= {a.fp_budget:.0%} (tie: smaller n) -> {choice}")
     examples = []
     if choice:
         for s in samples:

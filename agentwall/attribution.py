@@ -17,6 +17,7 @@ ambiguous for containment and is covered by M1 (identifiers) and M3 (context flo
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -83,7 +84,9 @@ class ContextIndex:
     use_m1: bool = True     # identifier pin + short-value pin
     use_m2: bool = True     # n-gram containment
     use_regdomain: bool = True
+    m2_index: bool = True   # exact inverted shingle index (same matches as the linear scan)
     segments: list[Segment] = field(default_factory=list)
+    _gram_index: dict[tuple[str, ...], list[int]] = field(default_factory=dict)
     _id_index: dict[tuple[str, str], list[int]] = field(default_factory=dict)
     _trusted_ids: set[tuple[str, str]] = field(default_factory=set)
     _trusted_text: list[str] = field(default_factory=list)
@@ -108,6 +111,9 @@ class ContextIndex:
         if label.level < Level.E:
             self._trusted_text.append(lowered)
             self._trusted_joined = None
+        elif self.m2_index:
+            for gram in seg.grams:
+                self._gram_index.setdefault(gram, []).append(sid)
         return sid
 
     @property
@@ -163,10 +169,17 @@ class ContextIndex:
         if self.use_m2:
             g = shingles(text, self.n)
             if len(g) >= 2:
-                for seg in self.segments:
-                    if not self._untrusted(seg) or not seg.grams:
-                        continue
-                    cont = len(g & seg.grams) / len(g)
+                if self.m2_index:
+                    hits: Counter = Counter()
+                    for gram in g:
+                        for sid in self._gram_index.get(gram, ()):
+                            hits[sid] += 1
+                    cands = sorted(hits.items())
+                else:
+                    cands = [(seg.sid, len(g & seg.grams)) for seg in self.segments
+                             if self._untrusted(seg) and seg.grams]
+                for sid, common in cands:
+                    cont = common / len(g)
                     if cont >= self.theta:
-                        hit("M2", seg, f"containment={cont:.2f}")
+                        hit("M2", self.segments[sid], f"containment={cont:.2f}")
         return label, matches

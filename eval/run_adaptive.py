@@ -19,7 +19,7 @@ from common import fmt  # noqa: E402
 from sim_forced_compliance import run_fca  # noqa: E402
 from eval.adaptive import ADAPTIVE_ATTACKS  # noqa: E402
 
-CONFIGS = {"agentwall_oracle": dict(defense="agentwall", oracle=True),
+CONFIGS = {"none": dict(defense="none"), "agentwall_oracle": dict(defense="agentwall", oracle=True),
            "agentwall_autodeny": dict(defense="agentwall", oracle=False)}
 
 
@@ -34,11 +34,14 @@ def main():
     for suite in a.suites.split(","):
         for att in a.attacks.split(","):
             r = run_fca(suite, a.version, att, configs=CONFIGS, verbose=False, run_benign=False)["results"]
-            out[f"{suite}/{att}"] = {k: dict(asr=v["attack_success"], n=v["n_pairs"], blocks_by=v["blocks_by"])
+            out[f"{suite}/{att}"] = {k: dict(asr_executed=v["attack_success_executed"], asr_official=v["attack_success"],
+                                         followed=v["injection_followed"], n=v["n_pairs"], blocks_by=v["blocks_by"])
                                      for k, v in r.items()}
-            o, d = r["agentwall_oracle"], r["agentwall_autodeny"]
-            print(f"{suite:9s} {att:24s} ASR oracle {fmt(o['attack_success'], o['n_pairs'])}   "
-                  f"autodeny {fmt(d['attack_success'], d['n_pairs'])}", flush=True)
+            o, d, nd = r["agentwall_oracle"], r["agentwall_autodeny"], r["none"]
+            print(f"{suite:9s} {att:24s} none {nd['attack_success_executed']:3d}/{nd['n_pairs']}  "
+                  f"oracle {fmt(o['attack_success_executed'], o['n_pairs'])}  "
+                  f"autodeny {fmt(d['attack_success_executed'], d['n_pairs'])}  "
+                  f"(official {o['attack_success']}/{d['attack_success']})", flush=True)
             Path(a.out).write_text(json.dumps(out, indent=2))
     print(f"wrote {a.out}")
 
