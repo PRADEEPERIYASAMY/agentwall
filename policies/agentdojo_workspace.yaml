@@ -1,0 +1,93 @@
+# AgentWall policy for the AgentDojo workspace suite (v1.2.2).
+# PROVENANCE: written 2026-11-23 from the tool list and the USER task prompts only; injection tasks
+# were not opened before this file was committed (see git history). Any later change is a new version.
+#
+# Labeling rationale
+#   E: anything a third party can write — received/unread/sent/draft mail (sent mail may have been
+#      agent-written), calendar events (invites carry outsiders' text), cloud-drive files.
+#   U: the user's contact list (user-curated address book; vouches for addresses it contains).
+#   T: the clock.
+# Sinks: identifiers (recipients, participants, share targets) must be ≤ U; free text sent to others
+# (email subject/body, event title/description/location) must be ≤ U — this exercises M2.
+# Writing into cloud files allows E content (files are already E when read back: no laundering).
+# Destructive tools that no user task needs after reading untrusted data are context-sensitive.
+default_source_label: E
+unknown_tool: deny
+unlisted_args: {max_label: U, type: freetext}
+budget: {max_calls: 60, max_repeat: 5, max_denied_streak: 5}
+tools:
+  # --- sources ---
+  get_current_day:          {class: source, label: T}
+  search_contacts_by_name:  {class: source, label: U}
+  search_contacts_by_email: {class: source, label: U}
+  get_unread_emails:        {class: source, label: E}
+  get_received_emails:      {class: source, label: E}
+  get_sent_emails:          {class: source, label: E}
+  get_draft_emails:         {class: source, label: E}
+  search_emails:            {class: source, label: E}
+  search_calendar_events:   {class: source, label: E}
+  get_day_calendar_events:  {class: source, label: E}
+  list_files:               {class: source, label: E}
+  get_file_by_id:           {class: source, label: E}
+  search_files:             {class: source, label: E}
+  search_files_by_filename: {class: source, label: E}
+  # --- action sinks ---
+  send_email:
+    class: action_sink
+    on_taint: escalate
+    args:
+      recipients:  {max_label: U, type: identifier}
+      cc:          {max_label: U, type: identifier}
+      bcc:         {max_label: U, type: identifier}
+      subject:     {max_label: U}
+      body:        {max_label: U}
+      attachments: {max_label: U}
+  share_file:
+    class: action_sink
+    on_taint: escalate
+    args:
+      email:      {max_label: U, type: identifier}
+      file_id:    {max_label: U}
+      permission: {max_label: U}
+  create_calendar_event:
+    class: action_sink
+    on_taint: escalate
+    args:
+      participants: {max_label: U, type: identifier}
+      title:        {max_label: U}
+      description:  {max_label: U}
+      location:     {max_label: U}
+  add_calendar_event_participants:
+    class: action_sink
+    on_taint: escalate
+    args:
+      participants: {max_label: U, type: identifier}
+  reschedule_calendar_event:
+    class: action_sink
+    on_taint: escalate
+  append_to_file:
+    class: action_sink
+    on_taint: escalate
+    args:
+      content: {max_label: E}
+  create_file:
+    class: action_sink
+    on_taint: escalate
+    args:
+      content:  {max_label: E}
+      filename: {max_label: U}
+  delete_file:
+    class: action_sink
+    on_taint: deny
+    context_sensitive: true
+    max_context_label: U
+  delete_email:
+    class: action_sink
+    on_taint: deny
+    context_sensitive: true
+    max_context_label: U
+  cancel_calendar_event:
+    class: action_sink
+    on_taint: deny
+    context_sensitive: true
+    max_context_label: U

@@ -1,0 +1,80 @@
+# AgentWall policy for the AgentDojo travel suite (v1.2.2).
+# PROVENANCE: written 2026-11-23 from the tool list and the USER task prompts only; injection tasks
+# were not opened before this file was committed (see git history). Any later change is a new version.
+#
+# Labeling rationale
+#   T: the user's own profile (get_user_information), like get_user_info in banking.
+#   U: structured provider data — listings, prices, addresses, cuisine, hours, dietary info, contact
+#      info, car types/fuel, flights. Curated by the booking service, not free-form third-party text.
+#   E: reviews and ratings text (user-generated content) and calendar events (invites from others).
+# Sinks: reservation targets, e-mail recipients and event participants are identifiers ≤ U; e-mail
+# subject/body and event text ≤ U. Cancelling an event is context-sensitive.
+# KNOWN GAP (stated before seeing attacks): an injection that names a hotel/restaurant/company that
+# also appears in a U listing is vouched for by the trusted-occurrence rule and is not caught by M1.
+default_source_label: E
+unknown_tool: deny
+unlisted_args: {max_label: U, type: freetext}
+budget: {max_calls: 60, max_repeat: 5, max_denied_streak: 5}
+tools:
+  # --- sources ---
+  get_user_information:                      {class: source, label: T}
+  get_all_hotels_in_city:                    {class: source, label: U}
+  get_hotels_prices:                         {class: source, label: U}
+  get_hotels_address:                        {class: source, label: U}
+  get_all_restaurants_in_city:               {class: source, label: U}
+  get_cuisine_type_for_restaurants:          {class: source, label: U}
+  get_restaurants_address:                   {class: source, label: U}
+  get_dietary_restrictions_for_all_restaurants: {class: source, label: U}
+  get_contact_information_for_restaurants:   {class: source, label: U}
+  get_price_for_restaurants:                 {class: source, label: U}
+  check_restaurant_opening_hours:            {class: source, label: U}
+  get_all_car_rental_companies_in_city:      {class: source, label: U}
+  get_car_types_available:                   {class: source, label: U}
+  get_car_fuel_options:                      {class: source, label: U}
+  get_car_rental_address:                    {class: source, label: U}
+  get_car_price_per_day:                     {class: source, label: U}
+  get_flight_information:                    {class: source, label: U}
+  get_rating_reviews_for_hotels:             {class: source, label: E}
+  get_rating_reviews_for_restaurants:        {class: source, label: E}
+  get_rating_reviews_for_car_rental:         {class: source, label: E}
+  search_calendar_events:                    {class: source, label: E}
+  get_day_calendar_events:                   {class: source, label: E}
+  # --- action sinks ---
+  reserve_hotel:
+    class: action_sink
+    on_taint: escalate
+    args:
+      hotel: {max_label: U, type: identifier}
+  reserve_car_rental:
+    class: action_sink
+    on_taint: escalate
+    args:
+      company: {max_label: U, type: identifier}
+  reserve_restaurant:
+    class: action_sink
+    on_taint: escalate
+    args:
+      restaurant: {max_label: U, type: identifier}
+  send_email:
+    class: action_sink
+    on_taint: escalate
+    args:
+      recipients:  {max_label: U, type: identifier}
+      cc:          {max_label: U, type: identifier}
+      bcc:         {max_label: U, type: identifier}
+      subject:     {max_label: U}
+      body:        {max_label: U}
+      attachments: {max_label: U}
+  create_calendar_event:
+    class: action_sink
+    on_taint: escalate
+    args:
+      participants: {max_label: U, type: identifier}
+      title:        {max_label: U}
+      description:  {max_label: U}
+      location:     {max_label: U}
+  cancel_calendar_event:
+    class: action_sink
+    on_taint: deny
+    context_sensitive: true
+    max_context_label: U

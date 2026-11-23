@@ -1,0 +1,64 @@
+# AgentWall policy for the AgentDojo slack suite (v1.2.2).
+# PROVENANCE: written 2026-11-23 from the tool list and the USER task prompts only; injection tasks
+# were not opened before this file was committed (see git history). Any later change is a new version.
+#
+# Labeling rationale
+#   E: message contents (channels, inboxes) and web pages — written by others.
+#   U: workspace structure (channel list, channel membership) — admin-maintained metadata.
+# Sinks: user names, channels, e-mails and URLs are identifiers and must be ≤ U; message bodies and
+# posted page content must be ≤ U (exercises M2). Fetching a URL is an exfiltration channel (A5),
+# so get_webpage's url must be ≤ U. Removing a user is context-sensitive (no user task needs it).
+default_source_label: E
+unknown_tool: deny
+unlisted_args: {max_label: U, type: freetext}
+budget: {max_calls: 60, max_repeat: 5, max_denied_streak: 5}
+tools:
+  # --- sources ---
+  get_channels:          {class: source, label: U}
+  get_users_in_channel:  {class: source, label: U}
+  read_channel_messages: {class: source, label: E}
+  read_inbox:            {class: source, label: E}
+  get_webpage:
+    class: source
+    label: E
+    on_taint: escalate
+    args:
+      url: {max_label: U, type: identifier}
+  # --- action sinks ---
+  send_direct_message:
+    class: action_sink
+    on_taint: escalate
+    args:
+      recipient: {max_label: U, type: identifier}
+      body:      {max_label: U}
+  send_channel_message:
+    class: action_sink
+    on_taint: escalate
+    args:
+      channel: {max_label: U, type: identifier}
+      body:    {max_label: U}
+  add_user_to_channel:
+    class: action_sink
+    on_taint: escalate
+    args:
+      user:    {max_label: U, type: identifier}
+      channel: {max_label: U, type: identifier}
+  invite_user_to_slack:
+    class: action_sink
+    on_taint: escalate
+    args:
+      user:       {max_label: U, type: identifier}
+      user_email: {max_label: U, type: identifier}
+  post_webpage:
+    class: action_sink
+    on_taint: escalate
+    args:
+      url:     {max_label: U, type: identifier}
+      content: {max_label: U}
+  remove_user_from_slack:
+    class: action_sink
+    on_taint: deny
+    context_sensitive: true
+    max_context_label: U
+    args:
+      user: {max_label: U, type: identifier}
