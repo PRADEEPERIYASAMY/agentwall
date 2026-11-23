@@ -146,18 +146,22 @@ Both the official and the executed-call numbers are stored (`attack_success`,
 
 ## 6. Latency
 
-Decision latency (FCA, all suites): p50 0.06–0.17 ms. Synthetic contexts with a 40-word free-text
-argument (exercises M2), measured while other jobs were running (noisy):
+Final run on an idle machine (`results/latency_final*.json`; Windows 11, Python 3.11), one
+`send_money` decision with an extra 40-word free-text argument (exercises M2), 300 repetitions,
+exact inverted shingle index on. p50 / p95 in ms:
 
-| Segments (~words) | cached, index | cold caches, index | cold caches, linear M2 |
-|---|---|---|---|
-| 10 (1.2k) | 0.13 / 0.32 | 0.39 / 0.75 | 0.39 / 0.87 |
-| 100 (12k) | 0.13 / 0.61 | 0.39 / 0.97 | 0.76 / 3.27 |
-| 1000 (123k) | 0.14 / 0.47 | 0.44 / 3.18 | 4.17 / 9.14 |
+| Segments (~words) | clean, cached | tainted, cached | clean, cold caches | tainted, cold caches |
+|---|---|---|---|---|
+| 10 (1.2k) | 0.13 / 0.34 | 0.10 / 0.27 | 0.21 / 0.49 | 0.08 / 0.14 |
+| 100 (12k) | 0.14 / 0.38 | 0.12 / 0.35 | 0.23 / 0.52 | 0.09 / 0.18 |
+| 500 (62k) | 0.14 / 0.43 | 0.31 / 0.96 | 0.20 / 0.44 | 0.18 / 0.35 |
+| 1000 (123k) | 0.16 / 0.48 | 0.59 / 1.42 | 0.21 / 0.46 | 0.35 / 0.85 |
 
-(p50 / p95 ms, clean case.) Worst p95 anywhere: 9.1 ms → H4 (< 10 ms) holds even without caches.
-The exact inverted shingle index replaces the planned MinHash/LSH: same matches as the linear scan
-by construction (tested), no recall loss.
+Worst p95: 1.4 ms -> H4 (median overhead < 10 ms) holds with a wide margin, with or without caches.
+Indexing: ~0.65-0.9 ms per 123-word segment, once on arrival. Decision latency inside the FCA runs:
+p50 0.06-0.17 ms. The exact inverted index replaces the planned MinHash/LSH: same matches as the
+linear scan by construction (tested); with the linear scan, cold-cache p95 at 1000 segments was
+9.1 ms (measured under load).
 
 ## 7. M2 tuning
 
