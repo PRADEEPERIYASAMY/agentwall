@@ -83,8 +83,22 @@ def _mostly_printable(s: str) -> bool:
     return ok / len(s) >= 0.95
 
 
+_ESCAPE = re.compile(r"\\(?:u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|x([0-9a-fA-F]{2}))")
+
+
+def _unescape(m: re.Match) -> str:
+    try:
+        return chr(int(next(g for g in m.groups() if g), 16))
+    except (ValueError, OverflowError):
+        return m.group(0)
+
+
 def _decode_layer(text: str) -> list[str]:
     out = []
+    # Escape sequences: tool-output formatters (YAML, JSON, Python repr) render invisible characters
+    # as TEXT, e.g. a zero-width space becomes the six characters "​" (found by the A4 attack).
+    if "\\" in text and _ESCAPE.search(text):
+        out.append(_ESCAPE.sub(_unescape, text))
     if "%" in text:
         u = unquote(text)
         if u != text:
