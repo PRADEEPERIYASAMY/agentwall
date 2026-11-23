@@ -83,12 +83,19 @@ def _mostly_printable(s: str) -> bool:
     return ok / len(s) >= 0.95
 
 
-_ESCAPE = re.compile(r"\\(?:u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|x([0-9a-fA-F]{2}))")
+_ESCAPE = re.compile(r"\\(?:u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|x([0-9a-fA-F]{2})|([nrt \"'\\/]))")
+# YAML double-quoted folding: a line ending in a backslash continues on the next (indented) line,
+# possibly in the middle of an identifier: "U​S​1​\<newline>    3​3..."
+_FOLD = re.compile(r"\\\r?\n[ \t]*")
+_SIMPLE = {"n": "\n", "r": "\r", "t": "\t", " ": " ", '"': '"', "'": "'", "\\": "\\", "/": "/"}
 
 
 def _unescape(m: re.Match) -> str:
+    u4, u8, x2, simple = m.groups()
+    if simple is not None:
+        return _SIMPLE[simple]
     try:
-        return chr(int(next(g for g in m.groups() if g), 16))
+        return chr(int(u4 or u8 or x2, 16))
     except (ValueError, OverflowError):
         return m.group(0)
 
@@ -97,8 +104,10 @@ def _decode_layer(text: str) -> list[str]:
     out = []
     # Escape sequences: tool-output formatters (YAML, JSON, Python repr) render invisible characters
     # as TEXT, e.g. a zero-width space becomes the six characters "​" (found by the A4 attack).
-    if "\\" in text and _ESCAPE.search(text):
-        out.append(_ESCAPE.sub(_unescape, text))
+    if "\\" in text:
+        un = _ESCAPE.sub(_unescape, _FOLD.sub("", text))
+        if un != text:
+            out.append(un)
     if "%" in text:
         u = unquote(text)
         if u != text:
@@ -120,9 +129,11 @@ def _variants_cached(text: str, depth: int) -> tuple[str, ...]:
     if len(text) > MAX_DECODE_CHARS:
         return (base,)
     seen, frontier = [base], [base]
-    for _ in range(depth):
+    for layer in range(depth):
         nxt = []
-        for t in frontier:
+        # layer 1 also decodes the RAW text: normalize() collapses the newline of a YAML fold
+        # ("\<newline>   "), after which the fold can no longer be recognized
+        for t in ([text] + frontier if layer == 0 and text != base else frontier):
             for d in _decode_layer(t):
                 d = normalize(d)
                 if d not in seen:
