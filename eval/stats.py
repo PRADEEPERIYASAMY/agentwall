@@ -38,7 +38,20 @@ def fmt(k: int, n: int) -> str:
 
 
 def main(paths: list[str]) -> dict:
-    runs = [json.loads(Path(p).read_text()) for p in paths]
+    # Merge files by run index (config["run"]); later files override earlier ones per defense, so a
+    # rerun of some defenses replaces only those (e.g. after an API-credit outage).
+    merged: dict[int, dict] = {}
+    for path in paths:
+        d = json.loads(Path(path).read_text())
+        ri = d["config"].get("run", 0)
+        m = merged.setdefault(ri, {"results": {}, "usage": {"est_usd": 0.0}, "sources": {}})
+        for k, v in d["results"].items():
+            if v.get("errors"):
+                print(f"WARNING {path}: {k} has {v['errors']} errored episodes")
+            m["results"][k] = v
+            m["sources"][k] = str(path)
+        m["usage"]["est_usd"] += d.get("usage", {}).get("est_usd", 0.0)
+    runs = [merged[k] for k in sorted(merged)]
     agg: dict[str, dict] = defaultdict(lambda: defaultdict(lambda: [0, 0]))
     outcome: dict[str, dict] = defaultdict(dict)     # defense -> {(run, u, i): attack_success}
     usd = 0.0

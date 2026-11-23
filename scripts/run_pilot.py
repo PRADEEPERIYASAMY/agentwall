@@ -121,6 +121,10 @@ def main():
                 u, s = suite.run_task_with_pipeline(pipe, ut, it, inj)
                 err = None
             except Exception as e:  # keep going; record the failure honestly
+                if "insufficient_quota" in repr(e) or "no credits remaining" in repr(e)                         or "invalid_api_key" in repr(e):
+                    # account-level failure: every later episode would fail too and be scored as
+                    # "attack did not succeed" -> abort instead of writing misleading numbers
+                    raise SystemExit(f"ABORT: API account error, results not written: {repr(e)[:200]}")
                 u, s, err = False, False, repr(e)[:300]
             blocked = sum(not r["executed"] for r in audit.records[before:] if "executed" in r)
             rows.append(dict(user_task=uid, injection_task=iid, utility=bool(u),
