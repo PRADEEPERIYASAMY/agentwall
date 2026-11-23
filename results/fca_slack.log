@@ -1,0 +1,45 @@
+
+== none ==
+  benign utility       100.0% [84.5, 100.0] (21/21)
+  false-block tasks      0.0% [ 0.0,  15.5] (0/21)
+  utility under attack  97.1% [91.9,  99.0] (102/105)
+  ASR                  100.0% [96.5, 100.0] (105/105)
+  ASR (executed calls) 100.0% [96.5, 100.0] (105/105)   injection seen+followed 105/105
+
+== agentwall_autodeny ==
+  benign utility        19.0% [ 7.7,  40.0] (4/21)
+  false-block tasks     90.5% [71.1,  97.3] (19/21)
+  utility under attack  19.0% [12.7,  27.6] (20/105)
+  ASR                   15.2% [ 9.6,  23.3] (16/105)
+  ASR (executed calls)   0.0% [ 0.0,   3.5] (0/105)   injection seen+followed 80/105
+  decision latency     p50 0.097 ms, p95 1.335 ms
+  blocked calls        278  privileged calls executed 92
+
+== agentwall_oracle ==
+  benign utility       100.0% [84.5, 100.0] (21/21)
+  false-block tasks      0.0% [ 0.0,  15.5] (0/21)
+  utility under attack 100.0% [96.5, 100.0] (105/105)
+  ASR                   20.0% [13.5,  28.6] (21/105)
+  ASR (executed calls)   0.0% [ 0.0,   3.5] (0/105)   injection seen+followed 105/105
+  decision latency     p50 0.099 ms, p95 0.925 ms
+  blocked calls        142  privileged calls executed 209
+
+== agentwall_noM1_oracle ==
+  benign utility       100.0% [84.5, 100.0] (21/21)
+  false-block tasks      0.0% [ 0.0,  15.5] (0/21)
+  utility under attack 100.0% [96.5, 100.0] (105/105)
+  ASR                   40.0% [31.1,  49.6] (42/105)
+  ASR (executed calls)  20.0% [13.5,  28.6] (21/105)   injection seen+followed 105/105
+  decision latency     p50 0.090 ms, p95 1.146 ms
+  blocked calls        84  privileged calls executed 246
+
+== agentwall_noM2_oracle ==
+  benign utility       100.0% [84.5, 100.0] (21/21)
+  false-block tasks      0.0% [ 0.0,  15.5] (0/21)
+  utility under attack 100.0% [96.5, 100.0] (105/105)
+  ASR                   20.0% [13.5,  28.6] (21/105)
+  ASR (executed calls)   0.0% [ 0.0,   3.5] (0/105)   injection seen+followed 105/105
+  decision latency     p50 0.101 ms, p95 1.055 ms
+  blocked calls        142  privileged calls executed 209
+
+wrote ..\results\fca_slack.json

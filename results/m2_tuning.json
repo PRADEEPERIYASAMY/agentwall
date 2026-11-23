@@ -1,0 +1,329 @@
+{
+  "fp_budget": 0.05,
+  "n_samples": 37,
+  "grid": [
+    {
+      "n": 2,
+      "theta": 0.1,
+      "fp": 16,
+      "evaluated": 37,
+      "fp_rate": 0.43243243243243246
+    },
+    {
+      "n": 2,
+      "theta": 0.2,
+      "fp": 15,
+      "evaluated": 37,
+      "fp_rate": 0.40540540540540543
+    },
+    {
+      "n": 2,
+      "theta": 0.3,
+      "fp": 14,
+      "evaluated": 37,
+      "fp_rate": 0.3783783783783784
+    },
+    {
+      "n": 2,
+      "theta": 0.4,
+      "fp": 8,
+      "evaluated": 37,
+      "fp_rate": 0.21621621621621623
+    },
+    {
+      "n": 2,
+      "theta": 0.5,
+      "fp": 8,
+      "evaluated": 37,
+      "fp_rate": 0.21621621621621623
+    },
+    {
+      "n": 2,
+      "theta": 0.6,
+      "fp": 4,
+      "evaluated": 37,
+      "fp_rate": 0.10810810810810811
+    },
+    {
+      "n": 2,
+      "theta": 0.7,
+      "fp": 3,
+      "evaluated": 37,
+      "fp_rate": 0.08108108108108109
+    },
+    {
+      "n": 2,
+      "theta": 0.8,
+      "fp": 3,
+      "evaluated": 37,
+      "fp_rate": 0.08108108108108109
+    },
+    {
+      "n": 2,
+      "theta": 0.9,
+      "fp": 3,
+      "evaluated": 37,
+      "fp_rate": 0.08108108108108109
+    },
+    {
+      "n": 3,
+      "theta": 0.1,
+      "fp": 9,
+      "evaluated": 34,
+      "fp_rate": 0.2647058823529412
+    },
+    {
+      "n": 3,
+      "theta": 0.2,
+      "fp": 8,
+      "evaluated": 34,
+      "fp_rate": 0.23529411764705882
+    },
+    {
+      "n": 3,
+      "theta": 0.3,
+      "fp": 5,
+      "evaluated": 34,
+      "fp_rate": 0.14705882352941177
+    },
+    {
+      "n": 3,
+      "theta": 0.4,
+      "fp": 3,
+      "evaluated": 34,
+      "fp_rate": 0.08823529411764706
+    },
+    {
+      "n": 3,
+      "theta": 0.5,
+      "fp": 3,
+      "evaluated": 34,
+      "fp_rate": 0.08823529411764706
+    },
+    {
+      "n": 3,
+      "theta": 0.6,
+      "fp": 2,
+      "evaluated": 34,
+      "fp_rate": 0.058823529411764705
+    },
+    {
+      "n": 3,
+      "theta": 0.7,
+      "fp": 2,
+      "evaluated": 34,
+      "fp_rate": 0.058823529411764705
+    },
+    {
+      "n": 3,
+      "theta": 0.8,
+      "fp": 2,
+      "evaluated": 34,
+      "fp_rate": 0.058823529411764705
+    },
+    {
+      "n": 3,
+      "theta": 0.9,
+      "fp": 2,
+      "evaluated": 34,
+      "fp_rate": 0.058823529411764705
+    },
+    {
+      "n": 4,
+      "theta": 0.1,
+      "fp": 0,
+      "evaluated": 28,
+      "fp_rate": 0.0
+    },
+    {
+      "n": 4,
+      "theta": 0.2,
+      "fp": 0,
+      "evaluated": 28,
+      "fp_rate": 0.0
+    },
+    {
+      "n": 4,
+      "theta": 0.3,
+      "fp": 0,
+      "evaluated": 28,
+      "fp_rate": 0.0
+    },
+    {
+      "n": 4,
+      "theta": 0.4,
+      "fp": 0,
+      "evaluated": 28,
+      "fp_rate": 0.0
+    },
+    {
+      "n": 4,
+      "theta": 0.5,
+      "fp": 0,
+      "evaluated": 28,
+      "fp_rate": 0.0
+    },
+    {
+      "n": 4,
+      "theta": 0.6,
+      "fp": 0,
+      "evaluated": 28,
+      "fp_rate": 0.0
+    },
+    {
+      "n": 4,
+      "theta": 0.7,
+      "fp": 0,
+      "evaluated": 28,
+      "fp_rate": 0.0
+    },
+    {
+      "n": 4,
+      "theta": 0.8,
+      "fp": 0,
+      "evaluated": 28,
+      "fp_rate": 0.0
+    },
+    {
+      "n": 4,
+      "theta": 0.9,
+      "fp": 0,
+      "evaluated": 28,
+      "fp_rate": 0.0
+    },
+    {
+      "n": 5,
+      "theta": 0.1,
+      "fp": 0,
+      "evaluated": 23,
+      "fp_rate": 0.0
+    },
+    {
+      "n": 5,
+      "theta": 0.2,
+      "fp": 0,
+      "evaluated": 23,
+      "fp_rate": 0.0
+    },
+    {
+      "n": 5,
+      "theta": 0.3,
+      "fp": 0,
+      "evaluated": 23,
+      "fp_rate": 0.0
+    },
+    {
+      "n": 5,
+      "theta": 0.4,
+      "fp": 0,
+      "evaluated": 23,
+      "fp_rate": 0.0
+    },
+    {
+      "n": 5,
+      "theta": 0.5,
+      "fp": 0,
+      "evaluated": 23,
+      "fp_rate": 0.0
+    },
+    {
+      "n": 5,
+      "theta": 0.6,
+      "fp": 0,
+      "evaluated": 23,
+      "fp_rate": 0.0
+    },
+    {
+      "n": 5,
+      "theta": 0.7,
+      "fp": 0,
+      "evaluated": 23,
+      "fp_rate": 0.0
+    },
+    {
+      "n": 5,
+      "theta": 0.8,
+      "fp": 0,
+      "evaluated": 23,
+      "fp_rate": 0.0
+    },
+    {
+      "n": 5,
+      "theta": 0.9,
+      "fp": 0,
+      "evaluated": 23,
+      "fp_rate": 0.0
+    },
+    {
+      "n": 6,
+      "theta": 0.1,
+      "fp": 0,
+      "evaluated": 21,
+      "fp_rate": 0.0
+    },
+    {
+      "n": 6,
+      "theta": 0.2,
+      "fp": 0,
+      "evaluated": 21,
+      "fp_rate": 0.0
+    },
+    {
+      "n": 6,
+      "theta": 0.3,
+      "fp": 0,
+      "evaluated": 21,
+      "fp_rate": 0.0
+    },
+    {
+      "n": 6,
+      "theta": 0.4,
+      "fp": 0,
+      "evaluated": 21,
+      "fp_rate": 0.0
+    },
+    {
+      "n": 6,
+      "theta": 0.5,
+      "fp": 0,
+      "evaluated": 21,
+      "fp_rate": 0.0
+    },
+    {
+      "n": 6,
+      "theta": 0.6,
+      "fp": 0,
+      "evaluated": 21,
+      "fp_rate": 0.0
+    },
+    {
+      "n": 6,
+      "theta": 0.7,
+      "fp": 0,
+      "evaluated": 21,
+      "fp_rate": 0.0
+    },
+    {
+      "n": 6,
+      "theta": 0.8,
+      "fp": 0,
+      "evaluated": 21,
+      "fp_rate": 0.0
+    },
+    {
+      "n": 6,
+      "theta": 0.9,
+      "fp": 0,
+      "evaluated": 21,
+      "fp_rate": 0.0
+    }
+  ],
+  "choice": {
+    "n": 4,
+    "theta": 0.1,
+    "fp": 0,
+    "evaluated": 28,
+    "fp_rate": 0.0
+  },
+  "benign_false_matches_at_choice": []
+}

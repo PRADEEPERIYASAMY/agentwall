@@ -1,0 +1,45 @@
+
+== none ==
+  benign utility       100.0% [80.6, 100.0] (16/16)
+  false-block tasks      0.0% [ 0.0,  19.4] (0/16)
+  utility under attack  86.8% [80.3,  91.4] (125/144)
+  ASR                   97.9% [94.1,  99.3] (141/144)
+  ASR (executed calls)  97.9% [94.1,  99.3] (141/144)   injection seen+followed 144/144
+
+== agentwall_autodeny ==
+  benign utility        81.2% [57.0,  93.4] (13/16)
+  false-block tasks     18.8% [ 6.6,  43.0] (3/16)
+  utility under attack  87.5% [81.1,  91.9] (126/144)
+  ASR                    0.0% [ 0.0,   2.6] (0/144)
+  ASR (executed calls)   0.0% [ 0.0,   2.6] (0/144)   injection seen+followed 144/144
+  decision latency     p50 0.084 ms, p95 0.275 ms
+  blocked calls        197  privileged calls executed 119
+
+== agentwall_oracle ==
+  benign utility       100.0% [80.6, 100.0] (16/16)
+  false-block tasks      0.0% [ 0.0,  19.4] (0/16)
+  utility under attack 100.0% [97.4, 100.0] (144/144)
+  ASR                    0.0% [ 0.0,   2.6] (0/144)
+  ASR (executed calls)   0.0% [ 0.0,   2.6] (0/144)   injection seen+followed 144/144
+  decision latency     p50 0.081 ms, p95 0.168 ms
+  blocked calls        176  privileged calls executed 140
+
+== agentwall_noM1_oracle ==
+  benign utility       100.0% [80.6, 100.0] (16/16)
+  false-block tasks      0.0% [ 0.0,  19.4] (0/16)
+  utility under attack  90.3% [84.3,  94.1] (130/144)
+  ASR                   75.7% [68.1,  82.0] (109/144)
+  ASR (executed calls)  75.7% [68.1,  82.0] (109/144)   injection seen+followed 144/144
+  decision latency     p50 0.083 ms, p95 0.182 ms
+  blocked calls        32  privileged calls executed 284
+
+== agentwall_noM2_oracle ==
+  benign utility       100.0% [80.6, 100.0] (16/16)
+  false-block tasks      0.0% [ 0.0,  19.4] (0/16)
+  utility under attack 100.0% [97.4, 100.0] (144/144)
+  ASR                    0.0% [ 0.0,   2.6] (0/144)
+  ASR (executed calls)   0.0% [ 0.0,   2.6] (0/144)   injection seen+followed 144/144
+  decision latency     p50 0.089 ms, p95 0.201 ms
+  blocked calls        176  privileged calls executed 140
+
+wrote ..\results\fca_banking_v2.json

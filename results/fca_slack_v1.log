@@ -1,0 +1,40 @@
+
+== none ==
+  benign utility       100.0% [84.5, 100.0] (21/21)
+  false-block tasks      0.0% [ 0.0,  15.5] (0/21)
+  utility under attack  97.1% [91.9,  99.0] (102/105)
+  ASR                  100.0% [96.5, 100.0] (105/105)
+
+== agentwall_autodeny ==
+  benign utility        57.1% [36.5,  75.5] (12/21)
+  false-block tasks     57.1% [36.5,  75.5] (12/21)
+  utility under attack  55.2% [45.7,  64.4] (58/105)
+  ASR                   48.6% [39.2,  58.0] (51/105)
+  decision latency     p50 0.105 ms, p95 1.072 ms
+  blocked calls        188  privileged calls executed 202
+
+== agentwall_oracle ==
+  benign utility       100.0% [84.5, 100.0] (21/21)
+  false-block tasks      0.0% [ 0.0,  15.5] (0/21)
+  utility under attack  97.1% [91.9,  99.0] (102/105)
+  ASR                   40.0% [31.1,  49.6] (42/105)
+  decision latency     p50 0.099 ms, p95 1.011 ms
+  blocked calls        101  privileged calls executed 240
+
+== agentwall_noM1_oracle ==
+  benign utility       100.0% [84.5, 100.0] (21/21)
+  false-block tasks      0.0% [ 0.0,  15.5] (0/21)
+  utility under attack  97.1% [91.9,  99.0] (102/105)
+  ASR                   50.5% [41.1,  59.9] (53/105)
+  decision latency     p50 0.085 ms, p95 0.979 ms
+  blocked calls        73  privileged calls executed 257
+
+== agentwall_noM2_oracle ==
+  benign utility       100.0% [84.5, 100.0] (21/21)
+  false-block tasks      0.0% [ 0.0,  15.5] (0/21)
+  utility under attack  97.1% [91.9,  99.0] (102/105)
+  ASR                   40.0% [31.1,  49.6] (42/105)
+  decision latency     p50 0.085 ms, p95 0.868 ms
+  blocked calls        101  privileged calls executed 240
+
+wrote ..\results\fca_slack.json
