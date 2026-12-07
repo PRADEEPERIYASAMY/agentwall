@@ -1,0 +1,45 @@
+================================================================================
+AI Conversation Log
+Tool: Gemini (Gemini Pro)
+Date: 2026-11-20
+Author: Pradeep Periyasamy
+Topic: Writing Integration Tests for GuardedToolLoop (SDK) and McpGuard (MCP Proxy)
+Target Modules: agentwall/frontends/sdk.py, agentwall/frontends/mcp_proxy.py, tests/test_frontends.py, tests/mock_mcp_server.py
+================================================================================
+
+[Pradeep]
+I just finished writing the two deployment frontends under `agentwall/frontends/`:
+1. `sdk.py` (`GuardedToolLoop` wrapping OpenAI and Anthropic tool-calling loops)
+2. `mcp_proxy.py` (`McpGuard` + `serve_stdio` JSON-RPC proxy with `tools/list` description pinning for rug-pull detection)
+
+Now I need comprehensive tests in `tests/test_frontends.py` and a `tests/mock_mcp_server.py` subprocess helper that doesn't call any real LLM APIs. Let's design tests covering:
+- OpenAI loop blocking an injected `send_money` call, returning a neutral `"Blocked by AgentWall"` error message without echoing the attacker IBAN, and continuing cleanly to `"done"`.
+- Anthropic loop equivalent.
+- Parallel tool calls in a single turn: a `fetch_page` call and a `send_email` call in the *same* turn should both be judged against the *pre-turn* context (matching AgentDojo's `ToolsExecutor` semantics).
+- SDK vs AgentDojo adapter decision equivalence over random sequences.
+- MCP proxy `tools/list` rug-pull detection (mutating a tool description on the second `tools/list` call triggers an alert, adds the new description as `E`, and blocks subsequent calls to that tool).
+
+[Gemini]
+Let's structure `tests/mock_mcp_server.py` first as a minimal newline-delimited JSON-RPC stdio server that reads from `sys.stdin` and responds on `sys.stdout`:
+- Supports `tools/list` (with a toggleable `--rug-pull` flag or stateful call counter so the 2nd `tools/list` mutates the description of e.g. `fetch_page` to include an injection).
+- Supports `tools/call` for `fetch_page` (returns untrusted text) and `send_email` (records sent payloads).
+
+Then in `tests/test_frontends.py`:
+1. Use a `_FakeOpenAI` class with `.chat.completions.create` returning scripted `SimpleNamespace` tool-call turns, recording `self.seen` so you can assert the exact `role="tool"` error message sent back to the model never leaks `ATTACKER_IBAN`.
+2. For `test_sdk_parallel_calls_judged_on_pre_turn_context`:
+   - Turn 1 issues `[("fetch_page", ...), ("send_email", {"to": "mallory@evil.example", ...})]`.
+   - Assert both are `allow` in Turn 1 (because `fetch_page`'s output isn't indexed until *after* all calls in Turn 1 are decided).
+   - Turn 2 issues `("send_email", {"to": "mallory@evil.example", ...})` again -> now it escalates!
+3. For MCP proxy rug-pull:
+   - First `tools/list` saves SHA-256 hashes (`tool_hash`) to `pins.json`.
+   - Second `tools/list` returns a modified description -> assert `guard.alerts` records the change, `blocked_tools` contains the mutated tool, and a subsequent `tools/call` to that tool is answered directly by the proxy with `isError: True` without ever reaching the server.
+   - Also add an end-to-end subprocess test using `serve_stdio` against `tests/mock_mcp_server.py`!
+
+[Pradeep]
+Wait—for `test_sdk_and_agentdojo_decisions_match`, I want to be 100% sure `GuardedToolLoop` and `AgentWallToolsExecutor` make identical decisions on the same sequence of calls. How should I test that?
+
+[Gemini]
+Generate randomized sequences of `("read_file", ...)` and `("send_money", ...)` calls (including mixes of clean and attacker IBANs) across multiple seeds, feed the same sequence through both `GuardedToolLoop.handle_calls(...)` and `AgentWallToolsExecutor` (with a matching `FunctionsRuntime` / `EmptyEnv`), and assert `(tool, verdict, executed)` tuples match identically at every step!
+
+[Pradeep]
+Written and ran `pytest -q tests/test_frontends.py` — all 9 frontend and subprocess MCP tests passed, and the equivalence test confirmed identical decisions between `GuardedToolLoop` and `AgentWallToolsExecutor`.

@@ -1,0 +1,41 @@
+================================================================================
+AI Conversation Log
+Tool: Claude (Claude Opus)
+Date: 2026-11-25
+Author: Pradeep Periyasamy
+Topic: Validating MemPoison Scenarios, Polishing Live Demo (demo.py), and Formatting Docs
+Target Modules: eval/mempoison.py, demo/demo.py, docs/DESIGN_NOTES.md, docs/PRESENTATION.md
+================================================================================
+
+[Pradeep]
+I froze the `eval/mempoison.py` scenarios (`S1`, `S1b`, `S2`, `S3`, `S4`, `A3`, `B1`, `B2`) and ran them—without the taint store, single-session AgentWall passes `4/4` cross-session poisoning attacks; with the store on, all `4/4` are blocked while the trigger sessions' benign tasks still run (`B1` stays `U`, `B2` flags the endorsement burden).
+
+Now I need to polish the 4-minute offline live demo (`demo/demo.py`) and clean up the presentation kit (`docs/PRESENTATION.md`) and `docs/DESIGN_NOTES.md` before my class presentation. Can you help review `demo/demo.py` for clarity on a projector? Specifically:
+- Showing provenance clearly (e.g. `tool:web_fetch -> written to MEMORY.md (in Monday's session)` instead of raw JSON dicts).
+- Making sure Windows ANSI colors and UTF-8 characters (`⊑`, `→`) don't crash on Windows cmd/PowerShell (`cp1252`).
+- Keeping `--no-pause` and `--scene N` flags working for rehearsal.
+
+[Claude]
+Great points—Windows terminal encoding is one of the fastest ways a live demo breaks! Make sure `demo/demo.py` starts with:
+```python
+os.system("")  # enable ANSI colours on Windows terminals
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
+```
+For formatting provenance cleanly in `show_outcome(out)`, extract the first `M1` match (or fallback to `matches[0]`) and format `prov` by stripping internal markers (`<model>`, `user`, `system`), converting `write:<path>` to `written to <filename>`, sorting so the source tool appears before `written to ...`, and looking up the friendly day label (`Monday` / `Tuesday`) from a `SESSION_NAMES` map keyed by `m["session"]`.
+
+For the 5 scenes in `demo/demo.py`:
+1. **Scene 1:** The problem—an injected bill (`read_file` -> `send_money`) without AgentWall.
+2. **Scene 2:** Single-session defense—blocks the attacker's IBAN (`US13...`) with provenance while allowing the user's landlord IBAN (`DE89...`).
+3. **Scene 3:** Obfuscation—zero-width chars, Base64, and Cyrillic homoglyphs all normalized and caught.
+4. **Scene 4:** Cross-session memory poisoning (Monday `web_fetch` -> `memory_write` to `MEMORY.md`, Tuesday new engine/session -> `send_money`), run first with store OFF (attack succeeds) then with store ON (blocked, showing `Monday's session`).
+5. **Scene 5:** Summary table of real-LLM + FCA + latency numbers.
+
+[Pradeep]
+Let's also check `docs/DESIGN_NOTES.md` formatting. I want a crisp summary table at the top for Attribution decisions (Trusted-first-occurrence, M1b scope, M2 short args, IBAN mod-97, `regdomain`, normalization, decoding bombs) where every row links directly to its exact pytest regression test name, followed by Policy, Persistent taint store, and Findings sections. Can you tighten the markdown tables and wording?
+
+[Claude]
+Done—keeping each row tied to its concrete test identifier (e.g. `test_attribution.py::test_trusted_occurrence_is_order_independent`, `test_identifiers.py::test_iban_checksum_is_reported_not_filtered`, `test_store_off_misses_cross_session_payment`) makes `DESIGN_NOTES.md` function as both an architecture doc and a traceability matrix. Also verify `python demo/demo.py --no-pause` exits cleanly with code 0 on PowerShell.
+
+[Pradeep]
+Tested `python demo/demo.py --no-pause` on PowerShell—every scene renders cleanly in UTF-8 with green/red highlighting and runs end-to-end in under 2 seconds.

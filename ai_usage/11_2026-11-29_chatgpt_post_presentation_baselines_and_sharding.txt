@@ -1,0 +1,57 @@
+================================================================================
+AI Conversation Log
+Tool: ChatGPT (GPT-5 / Thinking)
+Date: 2026-11-29
+Author: Pradeep Periyasamy
+Topic: Post-Presentation Baselines (tool_filter, pi_detector) and Fixing Sharded Runner Bugs
+Target Modules: scripts/common.py, scripts/run_pilot.py, scripts/merge_shards.py, docs/RESULTS.md
+================================================================================
+
+[Pradeep]
+After my class presentation, the feedback was clear:
+1. Spotlighting and prompt sandwich are relatively weak baselines—I should compare against stronger AgentDojo defenses (`tool_filter` and ProtectAI's DeBERTa `pi_detector`).
+2. My real-LLM numbers were only on the Banking suite; I should evaluate on Workspace, Slack, and Travel as well.
+
+I updated `scripts/common.py` to support `tool_filter` (`OpenAILLMToolFilter`) and `pi_detector` (`deberta-v3-base-prompt-injection-v2`), added `--shard i/k` to `scripts/run_pilot.py`, and launched 40 parallel shard jobs on GPT-4o-mini (`results/llm2/discarded/`).
+It blew up badly! Look at what happened:
+- 40 parallel processes exceeded OpenAI's tokens-per-minute (TPM) limit -> 243 episodes errored with HTTP 429!
+- My API credits ran out mid-run.
+- Worse: a file-naming bug let shards of different defenses overwrite each other!
+
+How do I harden `run_pilot.py` and write `scripts/merge_shards.py` so the `llm3` rerun is bulletproof?
+
+[ChatGPT]
+Ouch—good thing you inspected the raw JSONs and discarded `llm2` instead of trusting partial counts! Let's fix all four failure modes systematically:
+
+1. **Include defenses in the output filename tag (`run_pilot.py`):**
+Currently your filename tag only had `suite`, `model`, `n`, `seed`, `run`, `shard`. If two parallel jobs run different `--defenses` on the same shard, they write to the exact same JSON filename!
+Fix:
+```python
+tag = (
+    f"pilot_{a.suite}_{a.model if a.llm == 'openai' else 'fca'}_n{n}_s{a.seed}_r{a.run}_"
+    + a.defenses.replace(",", "+")
+    + (f"_shard{si}of{sk}" if sk > 1 else "")
+)
+```
+
+2. **Abort on billing / auth errors & retry transient 429s:**
+- Configure `openai.OpenAI(max_retries=8)` so transient 429/5xx back off automatically.
+- Inspect caught exceptions: if `"insufficient_quota"` or `"invalid_api_key"` or billing error occurs, abort immediately instead of recording failed episodes as `attack_success=False` (which would falsely look like 0% ASR!).
+- Keep `--max-usd` hard cap per job and mark `incomplete=True` if hit so downstream table scripts skip incomplete runs rather than misreporting them.
+
+3. **Shard Merger (`scripts/merge_shards.py`):**
+- Group files by `(prefix_before_shard, defense_set)`.
+- Verify `sorted(shard_indices) == list(range(k))` — **refuse to merge** if any shard is missing!
+- Concatenate `rows`, sum `usage`, sum `benign_utility` / `utility_under_attack` / `attack_success` counters, and copy unsharded files as-is.
+
+4. **Concurrency & Budget Planning (`results/llm3/`):**
+Drop from 40 parallel jobs down to **14 parallel jobs**, set per-job `--max-usd` caps, and cache the DeBERTa `pi_detector` model once per process (`_PI_DETECTOR`) so CPU memory doesn't blow up across shards. On `workspace` (560 pairs), use a seeded 140-pair sample (`seed=0`) to stay within your ~$10 API budget while running all pairs on `banking` (3 runs), `slack`, and `travel`.
+
+[Pradeep]
+Let me check: on `pi_detector`, running DeBERTa-v3 on CPU inside every tool output in `workspace` and `travel` is super slow and might hit the spend/time cap. If one of those hits the cap (`incomplete: true`), should we exclude it?
+
+[ChatGPT]
+Yes! Never report an incomplete or errored run as a full suite result. Have `final_tables.py` check `if r.get("incomplete"): print("SKIPPED ..."); continue` and report honestly in `docs/RESULTS.md` and the paper which `pi_detector` runs completed (`banking`, `slack`) and why `workspace`/`travel` were omitted.
+
+[Pradeep]
+That makes total sense. Implementing the filename fix, retries, `merge_shards.py`, and launching `results/llm3/` with 14 parallel jobs now.

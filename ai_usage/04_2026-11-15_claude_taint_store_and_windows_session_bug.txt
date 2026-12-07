@@ -1,0 +1,77 @@
+================================================================================
+AI Conversation Log
+Tool: Claude (Claude Sonnet)
+Date: 2026-11-15
+Author: Pradeep Periyasamy
+Topic: Implementing Persistent Taint Store (SQLite + HMAC) and Debugging Windows Session ID Bug
+Target Modules: agentwall/store/taintstore.py, agentwall/store/chunking.py, agentwall/labels.py, tests/test_cross_session.py
+================================================================================
+
+[Pradeep]
+I built `agentwall/store/chunking.py`, `agentwall/store/taintstore.py`, `agentwall/store/watcher.py`, and `tests/test_cross_session.py`.
+I ran `pytest -q tests/test_cross_session.py` on Windows 11 and hit an intermittent failure in `test_store.py` / `test_cross_session.py`!
+Here is what happened:
+When a test creates two sessions back-to-back within a millisecond (e.g. session 1 and session 2), `new_session_id()` returned:
+  s1 = "20261115T180412.123456-9a1b2c"
+  s2 = "20261115T180412.123456-04ff11"
+Because Windows `time.time()` has coarse clock resolution (~15.6 ms or identical microsecond ticks across tight loops), `s2 < s1` alphabetically because `04ff11 < 9a1b2c`!
+Then when `Label.join` does `_min_session(s1, s2)`, it picks `s2` (the NEWER session) instead of `s1` (the FIRST session)!
+
+[Claude]
+Classic Windows clock resolution pitfall! Good thing your tests caught it.
+Look at `new_session_id()` in `agentwall/labels.py`: relying purely on `int(time.time() * 1e6)` + random hex assumes wall-clock microseconds advance between calls, which fails on Windows under fast unit tests.
+
+You can guarantee strict monotonic ordering within the process with a module-level lock and `_last_us` counter:
+```python
+_last_us = 0
+_sid_lock = threading.Lock()
+
+def new_session_id() -> str:
+    """Sortable, unique session id: UTC timestamp (µs, strictly increasing within this process,
+    since clock resolution can be coarse, e.g. on Windows) + random suffix."""
+    global _last_us
+    with _sid_lock:
+        us = max(int(time.time() * 1e6), _last_us + 1)
+        _last_us = us
+    sec, frac = divmod(us, 1_000_000)
+    return time.strftime("%Y%m%dT%H%M%S", time.gmtime(sec)) + f".{frac:06d}-{os.urandom(3).hex()}"
+```
+Because `us` is strictly greater than `_last_us`, the timestamp prefix `YYYYMMDDTHHMMSS.uuuuuu` is guaranteed to increase monotonically on every call, so string comparison `s1 < s2` always matches creation order even if 1,000 sessions start inside the same Windows tick.
+
+[Pradeep]
+Nice, that fixed the session ordering immediately.
+Now let's review the write protocol in `taintstore.py` and `engine.py` for any subtle failure modes. Right now I have three tables: `chunks`, `files`, and `pending`.
+Walk me through what happens if:
+1. A session calls `memory_write(path="memory/MEMORY.md", text=...)` when the context floor is `E`.
+2. The file write succeeds on disk, OR crashes halfway, OR `commit_write` throws an SQLite error.
+3. What if an attacker modified `taint.db` directly or changed a row's `level` from `E` to `T`?
+
+[Claude]
+Let's trace each case to make sure it fails closed:
+
+1. **Pre-write (`begin_write`):**
+Before `fn()` (the actual tool execution) runs, `engine.run()` calls `self.store.begin_write(path, label, self.session)`:
+- Reads the file's *existing* chunks (`pre_hashes`) before modification so pre-existing lines aren't accidentally relabeled.
+- Inserts an HMAC-signed row into `pending(path, level, prov, session, ts, hmac)`.
+- If `begin_write` itself fails (e.g., DB locked/unavailable), `engine.run()` immediately returns `Verdict.DENY` ("taint store unavailable")—the tool never executes.
+
+2. **Crash / Failed `commit_write`:**
+If `fn()` raises an exception, `abort_write(ticket)` removes the pending row.
+If `fn()` succeeds on disk, `commit_write(ticket)` reads the exact bytes now on disk, splits into chunks (`chunk_file_text`), labels any *new* chunk hash not in `pre_hashes` with `ticket.label` (joining if that chunk hash already exists in `chunks`), updates `files`, and deletes `pending`.
+If `commit_write` fails (disk full / exception), the signed `pending` row stays in `pending`! Next time `load_file()` runs, any unknown chunk in that file sees the `pending` row and receives the `pending` label (`E`) instead of falling back to a potentially `T` path default.
+
+3. **SQLite row tampering:**
+Every row in `chunks`, `files`, and `pending` stores an `HMAC-SHA256` computed over canonical JSON of all fields using the operator's secret key (`load_key()`). On `load_file()`, if HMAC verification fails for a chunk or `files` row, `TaintStore` logs a tamper alert to `AuditLog` and returns `Level.E` (`status="tampered"`).
+Also, don't forget `TaintStore.protected_paths()` should return the DB path plus `-wal`, `-shm`, `-journal` so `Policy.touches_protected()` blocks any tool call trying to touch the SQLite WAL files too!
+
+[Pradeep]
+Let me check: what if a persistent file is modified by a shell tool (`echo "..." >> MEMORY.md`) rather than `memory_write`?
+In `engine.py`, I added `self.rescan()` after every executed tool call, which calls `self.roots.scan(self.write_label(), self.session)`. Is there any race if a user or another process edits `CLAUDE.md` *outside* an active session (like `git pull`)?
+
+[Claude]
+Look at how `PersistentRoots.scan()` works with `files` baselines:
+- Inside an active session, `engine.rescan()` detects new/changed chunks against the signed `files` table baseline and labels them with `self.write_label()` (current session's context floor).
+- Outside any session (when no `AgentWall` session is running, e.g., `git pull`), changes have no record in `chunks` yet. At the next `start_session()`, `load_file()` sees unknown chunks (`status="default"`) and assigns the per-path default (`E` for memory/skills, `T` only for explicitly configured operator paths). Unknown provenance is never laundered to `U` by a clean session's later write because `commit_write` only labels chunks not in `pre_hashes`.
+
+[Pradeep]
+Everything checks out. Let me add `test_tampered_hmac_becomes_E` and `test_pending_write_fails_closed` to `tests/test_store.py` and re-run `pytest`.

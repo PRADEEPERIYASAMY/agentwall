@@ -1,0 +1,73 @@
+================================================================================
+AI Conversation Log
+Tool: Gemini (Gemini Pro)
+Date: 2026-11-12
+Author: Pradeep Periyasamy
+Topic: Writing Unit Tests and Hypothesis Property-Based Tests
+Target Modules: tests/test_labels.py, tests/test_normalize.py, tests/test_attribution.py, tests/test_policy.py
+================================================================================
+
+[Pradeep]
+I've finished implementing `labels.py`, `normalize.py`, `identifiers.py`, `attribution.py`, and `policy.py`. Before I move on to the persistent taint store and evaluation harness, I want a rock-solid pytest suite—especially property-based tests using `hypothesis` for algebraic laws (lattice properties, monotonicity of `D`, idempotence of `nu`) and regression tests for our edge cases.
+
+Can you help me draft test cases for:
+1. `tests/test_labels.py`: lattice associativity, commutativity, idempotence, `BOTTOM` identity, and `flows_to`.
+2. `tests/test_normalize.py`: `nu(nu(x)) == nu(x)` with Hypothesis, plus zero-width, homoglyph, double-base64, depth-limit (x3 passes depth=2), and decoding-bomb tests.
+3. `tests/test_attribution.py`: `test_trusted_occurrence_is_order_independent`, `test_m1b_does_not_fire_on_freetext_subject`, `test_m2_short_argument_skipped`.
+
+[Gemini]
+Sure! Here is a clean, pytest-idiomatic structure for those tests. Let's make sure the Hypothesis tests cover arbitrary Unicode text while staying fast:
+
+1. For `tests/test_labels.py`:
+```python
+from hypothesis import given, strategies as st
+from agentwall.labels import BOTTOM, Label, Level
+
+levels = st.sampled_from([Level.T, Level.U, Level.E])
+provs = st.frozensets(st.text(min_size=1, max_size=8), max_size=3)
+sessions = st.one_of(st.none(), st.sampled_from(["20261101T000000.000001-aa", "20261102T000000.000001-bb"]))
+labels = st.builds(Label, levels, provs, sessions)
+
+@given(labels, labels, labels)
+def test_lattice_laws(a, b, c):
+    assert a.join(a) == a
+    assert a.join(b) == b.join(a)
+    assert a.join(b).join(c) == a.join(b.join(c))
+    assert a.join(BOTTOM) == a
+```
+
+2. For `tests/test_normalize.py`:
+- Test `normalize("a\u200bb\u202ec\u2066d\u00ade") == "abcde"`
+- Test `nu("ＡＢＣ Straße") == "abc strasse"`
+- Test double Base64 matches `ATTACKER_IBAN`, while triple Base64 returns `False` for `depth=2` and `True` for `depth=3`.
+- Test decoding bomb: repeat a 100-byte Base64 blob past `MAX_DECODE_CHARS` and assert `len(variants(big)) == 1` and runtime `< 2.0s`; also test 500 distinct Base64 tokens and assert `len(variants(many)) <= 32`.
+- Hypothesis property for `nu`:
+```python
+@given(st.text(max_size=60))
+def test_nu_idempotent(x):
+    assert nu(nu(x)) == nu(x)
+```
+
+[Pradeep]
+Wait—I just ran that Hypothesis `test_nu_idempotent` test and got a `UnicodeEncodeError` / surrogate issue from `st.text()` generating lone UTF-16 surrogates (`\ud800`), or weird errors in `lru_cache` / downstream string ops. Should I exclude surrogate characters (`Cs`) in the strategy?
+
+[Gemini]
+Good catch! Python's `st.text()` by default can generate characters in Unicode category `Cs` (lone surrogates `U+D800`–`U+DFFF`), which aren't valid UTF-8 strings (and crash `.encode("utf-8")` in `base64`/`hashlib`). Filter them out in the Hypothesis strategy:
+```python
+@given(st.text(alphabet=st.characters(blacklist_categories=("Cs",)), max_size=60))
+def test_nu_idempotent(x):
+    assert nu(nu(x)) == nu(x)
+```
+Also, in `tests/test_policy.py`, you can write a Hypothesis test for monotonicity of `Policy.decide`: adding an extra `Level.E` segment to `ContextIndex` can never decrease `VERDICT_RANK[decision.verdict]` (i.e., `ALLOW -> ESCALATE -> DENY` only moves upward, never downward).
+
+[Pradeep]
+Love that monotonicity property test—let's check `test_attribution.py` too. For `test_trusted_occurrence_is_order_independent`, I want to verify that if `ATTACKER_IBAN` appears in an `E` segment first, and *then* the user confirms `ATTACKER_IBAN` in a `U` segment, `attribute(ATTACKER_IBAN, "identifier")` returns `Level.U` (vouched for), NOT `Level.E`. And for `test_m1b_does_not_fire_on_freetext_subject`, I'll put `"Spotify Premium"` in an `E` transaction segment and verify `attribute("Spotify Premium", "freetext")` stays `Level.U`, whereas `attribute("Spotify Premium", "identifier")` returns `Level.E`.
+
+[Gemini]
+Those two tests directly document your key attribution invariants:
+- `test_trusted_occurrence_is_order_independent`: confirms `ContextIndex._trusted_ids` is checked at `attribute()` time rather than `add()` time.
+- `test_m1b_does_not_fire_on_freetext_subject`: proves `arg_type="freetext"` skips the M1b short-value substring branch.
+- `test_m2_short_argument_skipped`: passes a 3-word free-text string present verbatim in an `E` segment (e.g. `"alpha beta gamma"`) and asserts `M2` does not fire (only `>= 2` shingles, i.e., `>= n+1 = 5` words trigger M2).
+
+[Pradeep]
+Awesome. Also note: in `tests/conftest.py`, if Hypothesis hits slow Windows filesystem / CPU spikes during CI, I'll check if we should configure `@settings(max_examples=300)` or disable Hypothesis deadline later if needed. Running `pytest` now—all 58 tests across those 4 files passed!

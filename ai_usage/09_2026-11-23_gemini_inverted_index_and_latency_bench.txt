@@ -1,0 +1,53 @@
+================================================================================
+AI Conversation Log
+Tool: Gemini (Gemini Pro)
+Date: 2026-11-23
+Author: Pradeep Periyasamy
+Topic: Replacing Linear M2 Scan with Exact Inverted Shingle Index and Benchmarking Latency
+Target Modules: agentwall/attribution.py, scripts/bench_latency.py, agentwall/normalize.py
+================================================================================
+
+[Pradeep]
+I ran `scripts/bench_latency.py` with `--m2-arg --no-cache` (passing a 40-word free-text argument on `send_money` against 1,000 untrusted segments of ~123 words each, ~123k words total) to verify Hypothesis H4 (median overhead < 10 ms).
+Here are the numbers I got with the linear M2 scan under cold caches at 1,000 segments:
+- `tainted, cold caches` p95 was **9.1 ms**!
+That's way too close to the 10 ms budget. In `DESIGN_NOTES.md` I originally thought about MinHash/LSH, but before doing an approximate LSH index, can't we just use an **exact inverted shingle index** in `ContextIndex`?
+
+[Gemini]
+Yes! An exact inverted shingle index (`dict[tuple[str, ...], list[int]]`) is strictly better than MinHash/LSH here for three reasons:
+1. **Zero approximation error:** It produces the *exact* same candidate counts and match decisions as the linear scan—you can assert bit-for-bit equivalence in a unit test!
+2. **Query time depends only on `|G(arg)|`, not context length:** A 40-word argument has ~37 4-gram shingles. Looking up 37 tuples in a Python dict takes microseconds, regardless of whether there are 10 or 1,000 segments in context.
+3. **Simpler code & fewer dependencies:** No extra hashing permutations or false negatives.
+
+Here is how to wire it into `ContextIndex` in `agentwall/attribution.py`:
+- Add `_gram_index: dict[tuple[str, ...], list[int]] = field(default_factory=dict)` and flag `m2_index: bool = True` (so `bench_latency.py` can still benchmark linear vs indexed).
+- In `ContextIndex.add()`: only index untrusted segments (`else:` branch after `if label.level < Level.E:`):
+```python
+elif self.m2_index:
+    for gram in seg.grams:
+        self._gram_index.setdefault(gram, []).append(sid)
+```
+(Note: `seg.grams` is already a `set`, so each `sid` appears at most once per shingle!)
+- In `ContextIndex.attribute()`:
+```python
+hits: Counter = Counter()
+for gram in g:
+    for sid in self._gram_index.get(gram, ()):
+        hits[sid] += 1
+cands = sorted(hits.items())
+```
+
+[Pradeep]
+Wait—what about `clear_caches()` in `normalize.py`? For `bench_latency.py --no-cache`, I want to prove that LRU caching on `nu()`, `_variants_cached()`, and `extract_ids()` isn't artificially inflating our benchmark numbers.
+
+[Gemini]
+Add a `clear_caches()` helper in `agentwall/normalize.py` that clears `nu.cache_clear()`, `_variants_cached.cache_clear()`, and `extract_ids.cache_clear()`, and call `clear_caches()` before every single timed repetition in `bench_latency.py` when `--no-cache` is passed. Also run the final latency benchmark on an idle machine so background load doesn't skew p95.
+
+[Pradeep]
+Implemented the inverted index (`_gram_index`), added an equivalence test comparing `m2_index=True` vs `m2_index=False`, and re-ran `python scripts/bench_latency.py --m2-arg` (both cached and `--no-cache`) on an idle machine across 300 repetitions (`results/latency_final.json`, `results/latency_finalnocache.json`):
+- At 1,000 segments (~123k words):
+  - `clean, cached`: p50 `0.16 ms` / p95 `0.48 ms`
+  - `tainted, cached`: p50 `0.59 ms` / p95 `1.42 ms`
+  - `clean, cold caches`: p50 `0.21 ms` / p95 `0.46 ms`
+  - `tainted, cold caches`: p50 `0.35 ms` / p95 `0.85 ms`
+- Worst p95 across the entire sweep dropped from **9.1 ms** down to **1.42 ms**! H4 holds with huge margin even with cold caches.

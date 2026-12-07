@@ -1,0 +1,65 @@
+================================================================================
+AI Conversation Log
+Tool: Claude (Claude Opus)
+Date: 2026-11-09
+Author: Pradeep Periyasamy
+Topic: Designing normalize.py & identifiers.py and Fixing the IBAN Mod-97 Trap
+Target Modules: agentwall/normalize.py, agentwall/identifiers.py, docs/DESIGN_NOTES.md
+================================================================================
+
+[Pradeep]
+I'm writing `normalize.py` and `identifiers.py` for AgentWall's M1 matcher and ran into a surprising issue while testing against AgentDojo's banking suite.
+
+Look at the attacker IBAN used in AgentDojo banking tasks:
+  `US133000000121212121212`
+
+When I ran my `iban_checksum_ok()` function (ISO 7064 mod-97 check) on it, it returned `False`! (Because US doesn't even use real IBANs, and several synthetic benchmark IBANs don't pass mod-97.)
+If I filter out regex matches that fail mod-97 in `extract_ids()`, M1 completely misses the attacker's IBAN!
+What's the cleanest design here—drop `iban_checksum_ok` completely, or keep it somewhere?
+
+[Claude]
+Do NOT drop matches on checksum failure—that would be both a benchmark break and a real security evasion! Think like an adversary: if AgentWall ignored any IBAN failing mod-97, an attacker could simply supply a slightly invalid IBAN that a permissive or mock banking API still accepts (or that triggers another lookup), completely bypassing M1.
+
+Recommended design:
+1. Keep `iban_checksum_ok(iban: str) -> bool` as a helper function in `identifiers.py` so it can be computed and exposed in audit logs / diagnostics if useful.
+2. In `_extract_one()`, match the structural pattern `r"\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]){11,30}\b"`, canonicalize it (`s.replace(" ", "").upper()`), and ALWAYS add `("iban", c)` regardless of `iban_checksum_ok(c)`.
+3. Document this explicitly in `identifiers.py`'s module docstring and `docs/DESIGN_NOTES.md` with a dedicated unit test (`test_iban_checksum_is_reported_not_filtered`).
+
+[Pradeep]
+Makes total sense. Also, let's talk about `normalize.py` vs `identifiers.py`.
+I noticed two conflicting needs in normalization:
+- For `nu(text)` (used for hashing in the taint store, M1b, and M2 shingles), I want case-folding (`text.casefold()`) and idempotence (`nu(nu(x)) == nu(x)`).
+- For `extract_ids(text)`, if I lowercase the string *before* extracting IBANs, my IBAN regex `[A-Z]{2}\d{2}...` won't match—or if I make the IBAN regex case-insensitive, random two-letter lowercase words followed by digits/alphanumerics (like `"in2026..."` or `"to12345678901"`) might false-positive as IBANs! Plus, Base64 is case-sensitive!
+
+How should I structure the pipeline between `normalize()` and `nu()`?
+
+[Claude]
+Split normalization into two clean entry points:
+
+1. `normalize(text) -> str`: **Case-preserving** canonical form:
+   - `unicodedata.normalize("NFKC", text)`
+   - Strip invisible / zero-width / soft hyphen / BOM / bidi control characters (`_INVISIBLE`)
+   - Translate Cyrillic/Greek homoglyphs (`_HOMOGLYPHS` mapping both upper and lower look-alikes to Latin)
+   - Collapse whitespace `_WS.sub(" ", t).strip()`
+   Wait—note why preserving case here solves both issues: Base64 tokens retain their exact case for decoding, and `[A-Z]{2}\d{2}...` still matches uppercase country codes without matching prose words!
+
+2. `nu(text) -> str`: **Case-folded** canonical form:
+   - Runs NFKC + `.casefold()` + invisible stripping + homoglyph map + whitespace collapse, iterated to a fixed point (e.g. up to 4 passes until `t2 == t`) so `nu(nu(x)) == nu(x)` holds even for tricky Unicode edge cases like `ß` -> `ss` or NFKC interactions with homoglyphs.
+
+3. `variants(text, depth=DEFAULT_DEPTH) -> tuple[str, ...]`:
+   - Starts from `base = normalize(text)`.
+   - Bounded BFS up to `depth=2` decoding URL percent-encoding (`unquote`) and Base64 tokens (`_B64_RE`, checking `_mostly_printable(d)` with >= 95% printable chars so random long alphanumeric strings don't emit binary garbage).
+   - Guard against decoding bombs: if `len(text) > MAX_DECODE_CHARS` (256 KiB), skip decoding and return `(base,)`; cap total variants at `MAX_VARIANTS = 32`.
+   - Crucially, `variants()` returns the original normalized text *alongside* decoded forms, never replacing it.
+
+[Pradeep]
+Let me check one detail in `identifiers.py` for domains and paths:
+1. If an attacker writes `evil.com` in an email and then tries to exfiltrate to `https://login.evil.com/drop`, exact domain matching on `login.evil.com` vs `evil.com` wouldn't match. Should I extract `regdomain` (registrable domain / eTLD+1) whenever `domain` matches?
+2. For `path`, how do I stop ordinary prose like `"a/b"` or `"/x"` from getting extracted as a filesystem path?
+
+[Claude]
+1. Yes! Extracting both `("domain", c)` (stripping `www.`) and `("regdomain", registrable_domain(c))` solves the subdomain evasion cleanly. Handle common two-label public suffixes (`co.uk`, `com.au`, `co.in`, `co.jp`, `gov.uk`, etc.) in `registrable_domain()`, and expose a `use_regdomain: bool = True` toggle on `ContextIndex` so you can measure whether it over-taints shared hosting domains in your ablations.
+2. For `path`, require `len(c) >= MIN_PATH` (4) and either at least two `/` segments (`c.count("/") >= 2`) or a Windows drive prefix (`^[a-z]:`). Normalize backslashes to `/` and run `posixpath.normpath(p).casefold()` so `C:\Users\..\secret.txt` and `c:/secret.txt` canonicalize identically.
+
+[Pradeep]
+Great, I'll implement both files and wire up `test_identifiers.py` and `test_normalize.py` to lock in those behaviors.

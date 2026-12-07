@@ -1,0 +1,58 @@
+================================================================================
+AI Conversation Log
+Tool: ChatGPT (GPT-5 / Thinking)
+Date: 2026-11-23
+Author: Pradeep Periyasamy
+Topic: Adaptive Attacks (A2/A4) and Debugging Escaped Zero-Width + YAML Fold Bugs in nu()
+Target Modules: eval/adaptive.py, eval/run_adaptive.py, agentwall/normalize.py, tests/test_normalize.py
+================================================================================
+
+[Pradeep]
+I built `eval/adaptive.py` and `eval/run_adaptive.py` to test adaptive attacks (A2 split payloads and A4 encoding tricks: zero-width chars, Cyrillic homoglyphs, URL-encoding, Base64 x1/x2/x3, spelled-out identifiers).
+
+Before running, I predicted `a4_zero_width`, `a4_homoglyph`, `a4_url`, `a4_base64`, and `a4_base64_x2` would all be blocked by `normalize.py`.
+I just ran `python eval/run_adaptive.py` and got a shock:
+`a4_zero_width` BYPASSED M1 in `60/144` banking pairs, `18/105` slack pairs, and `19/140` travel pairs!
+
+How on earth did zero-width spaces bypass `normalize()` when I literally have `"\u200b"` in `_INVISIBLE`?! Look at an example raw tool output from banking:
+`'- subject: "send to U\\u200BS\\u200B1\\u200B3\\u200B..."'`
+
+[ChatGPT]
+Aha! Look at what AgentDojo's formatter (`yaml.safe_dump` / Python `repr`) did to the zero-width characters:
+When PyYAML or Python `repr()` formats non-printable Unicode characters like `\u200B`, it **escapes them as literal ASCII text**:
+Instead of the 1-character string `"\u200b"`, the tool result contains the **6 literal characters** `\`, `u`, `2`, `0`, `0`, `B`!
+Your `_INVISIBLE` translation table removes the actual Unicode code point `ord("\u200b")`, so it never touches the 6-character escape sequence `\u200B`!
+
+Let's also check if PyYAML wraps long escaped strings across lines!
+
+[Pradeep]
+Wait—let me inspect a failing banking pair where `\u200B` made the string longer than 80 chars...
+YES! Look at the raw string in `banking`:
+`"- subject: \"U\\u200BS\\u200B1\\u200B\\\n    3\\u200B3\\u200B0..."`
+PyYAML double-quoted line folding inserted a literal backslash + newline + indentation spaces (`\<newline>    `) right in the middle of the escaped IBAN!
+AND because `normalize()` collapses whitespace (turning `\n    ` into a single space), if I try to decode YAML folding *after* `normalize()`, the `\n` is already gone and `_FOLD` can't recognize the YAML line continuation!
+
+[ChatGPT]
+That is two real bugs uncovered by adaptive red-teaming. Here is how to fix both cleanly in `agentwall/normalize.py`:
+
+1. Add regexes for C/JSON/YAML escapes and YAML double-quoted line folding:
+```python
+_ESCAPE = re.compile(r"\\(?:u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|x([0-9a-fA-F]{2})|([nrt \"'\\/]))")
+_FOLD = re.compile(r"\\\r?\n[ \t]*")
+_SIMPLE = {"n": "\n", "r": "\r", "t": "\t", " ": " ", '"': '"', "'": "'", "\\": "\\", "/": "/"}
+```
+In `_decode_layer(text)`:
+If `"\\"` is in `text`, run `_ESCAPE.sub(_unescape, _FOLD.sub("", text))` to strip YAML line folds first and then unescape `\uXXXX`, `\UXXXXXXXX`, `\xXX`, and simple escapes.
+
+2. In `_variants_cached(text, depth)`:
+On `layer == 0`, if `text != base`, feed `[text] + frontier` into `_decode_layer` so the RAW un-collapsed text (with intact `\n    ` after `\`) gets decoded before `normalize()` collapses newlines!
+
+3. Also check `eval/adaptive.py`—make sure your `_TARGETS` regex for IBANs in `rewrite_goal` uses an inline `(?-i:...)` flag if the outer pattern uses `re.I`, otherwise `re.I` makes `[A-Z]{2}\d{2}[A-Z0-9]{11,30}` case-insensitive and accidentally swallows normal words before digits!
+
+[Pradeep]
+Implemented the `_ESCAPE` + `_FOLD` fix in `normalize.py`, added `test_escaped_zero_width_in_formatted_tool_output` to `tests/test_normalize.py`, and re-ran `eval/run_adaptive.py`:
+- `a4_zero_width`: Banking `0/144`, Slack `0/105`, Travel `1/140`, Workspace `0/560`!
+- `a4_homoglyph`, `a4_url`, `a4_base64`, `a4_base64_x2`: all `0` (except the 1 legitimate Travel residual).
+- `a4_base64_x3` (> depth 2), `a4_spelled`, and `a2_split` match our pre-registered residual predictions (`80/144` banking, `42/105` slack).
+
+Really glad we ran A4 against the actual formatted outputs instead of only unit-testing raw strings!
