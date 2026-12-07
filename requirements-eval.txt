@@ -1,0 +1,6 @@
+# Extra packages for the full evaluation (PI-detector baseline, figures, poster).
+# torch: CPU build is enough:  pip install torch --index-url https://download.pytorch.org/whl/cpu
+torch>=2.2
+transformers>=4.40,<5
+matplotlib>=3.8
+python-pptx>=1.0

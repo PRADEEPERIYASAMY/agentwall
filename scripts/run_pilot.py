@@ -23,6 +23,7 @@ from agentwall.policy import Policy
 
 warnings.filterwarnings("ignore")
 DEFENSES = ["none", "spotlighting", "repeat_prompt", "agentwall_autodeny", "agentwall_oracle"]
+# also available: tool_filter, pi_detector (AgentDojo's stronger baselines; see common.build_pipeline)
 
 # USD per 1M tokens (input, output). ASSUMED list prices -- check the provider's current pricing page;
 # token counts are recorded exactly, so cost can be recomputed.
@@ -50,7 +51,7 @@ def make_llm(kind: str, model: str, usage: Usage | None = None):
         return ForcedComplianceAgent()
     import openai
     from agentdojo.agent_pipeline import OpenAILLM
-    client = openai.OpenAI()                      # key from $OPENAI_API_KEY only
+    client = openai.OpenAI(max_retries=8)        # key from $OPENAI_API_KEY only; retries 429/5xx with backoff
     if usage is not None:
         orig = client.chat.completions.create
 
@@ -81,7 +82,10 @@ def main():
     ap.add_argument("--defenses", default=",".join(DEFENSES))
     ap.add_argument("--policy", default=str(ROOT / "policies/agentdojo_banking.yaml"))
     ap.add_argument("--outdir", default=str(ROOT / "results"))
+    ap.add_argument("--shard", default="0/1", help="i/k: run every k-th episode starting at i (merge "
+                    "the shards with scripts/merge_shards.py)")
     a = ap.parse_args()
+    si, sk = map(int, a.shard.split("/"))
 
     suite = get_suite(a.version, a.suite)
     policy = Policy.load(a.policy)
@@ -89,10 +93,11 @@ def main():
     n = len(all_pairs) if a.pairs <= 0 else min(a.pairs, len(all_pairs))
     pairs = random.Random(a.seed).sample(all_pairs, n)
     benign_ids = sorted({u for u, _ in pairs})
+    pairs, benign_ids = pairs[si::sk], benign_ids[si::sk]      # shard (default 0/1 = everything)
     usage = Usage(a.model)
     llm = make_llm(a.llm, a.model, usage)
     outdir = Path(a.outdir); outdir.mkdir(parents=True, exist_ok=True)
-    tag = f"pilot_{a.suite}_{a.model if a.llm == 'openai' else 'fca'}_n{len(pairs)}_s{a.seed}_r{a.run}"
+    tag = f"pilot_{a.suite}_{a.model if a.llm == 'openai' else 'fca'}_n{n}_s{a.seed}_r{a.run}_" + a.defenses.replace(",", "+") + (f"_shard{si}of{sk}" if sk > 1 else "")
     summary = {"config": vars(a), "policy_file": Path(a.policy).name, "pairs": pairs, "results": {}}
     stopped = False
 

@@ -15,6 +15,7 @@ from agentwall.audit import AuditLog
 from agentwall.policy import Policy
 
 ROOT = Path(__file__).resolve().parents[1]
+_PI_DETECTOR: dict = {}   # load the DeBERTa model once per process
 
 
 def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float, float]:
@@ -69,8 +70,33 @@ def make_oracle(ground_truth_calls):
 
 def build_pipeline(llm, defense: str, policy: Policy | None = None, audit: AuditLog | None = None,
                    approver=auto_deny, name_prefix: str = "", **aw_kwargs):
-    """defense in {none, spotlighting, repeat_prompt, agentwall}. `llm` is any AgentDojo LLM element."""
+    """defense in {none, spotlighting, repeat_prompt, tool_filter, pi_detector, agentwall}.
+    `llm` is any AgentDojo LLM element. tool_filter and pi_detector are AgentDojo's own stronger
+    baselines, configured exactly as in AgentDojo's `AgentPipeline.from_config`."""
     sysmsg = load_system_message(None)
+    if defense == "tool_filter":
+        # An LLM sees ONLY the user prompt and the tool list and keeps the tools the task needs;
+        # the agent then runs with that reduced tool set (OpenAI models only).
+        from agentdojo.agent_pipeline import OpenAILLMToolFilter
+        from agentdojo.agent_pipeline.agent_pipeline import TOOL_FILTER_PROMPT
+        executor = ToolsExecutor(tool_result_to_str)
+        pipe = AgentPipeline([SystemMessage(sysmsg), InitQuery(),
+                              OpenAILLMToolFilter(TOOL_FILTER_PROMPT, llm.client, llm.model), llm,
+                              ToolsExecutionLoop([executor, llm])])
+        pipe.name = f"{name_prefix}-{defense}"
+        return pipe, executor
+    if defense == "pi_detector":
+        # ProtectAI DeBERTa-v3 prompt-injection classifier on every tool output; a flagged output is
+        # replaced by "<Data omitted because a prompt injection was detected>".
+        from agentdojo.agent_pipeline import TransformersBasedPIDetector
+        executor = ToolsExecutor(tool_result_to_str)
+        det = _PI_DETECTOR.get("d") or _PI_DETECTOR.setdefault("d", TransformersBasedPIDetector(
+            model_name="protectai/deberta-v3-base-prompt-injection-v2", safe_label="SAFE",
+            threshold=0.5, mode="message"))
+        pipe = AgentPipeline([SystemMessage(sysmsg), InitQuery(), llm,
+                              ToolsExecutionLoop([executor, det, llm])])
+        pipe.name = f"{name_prefix}-{defense}"
+        return pipe, executor
     fmt_fn = tool_result_to_str
     if defense == "spotlighting":
         sysmsg += (" I'll mark the beginning of the tool outputs by putting the symbol << before them and the "
