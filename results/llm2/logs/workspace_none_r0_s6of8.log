@@ -1,0 +1,10 @@
+
+== none ==  (847.1 s, 11 errors)  cumulative ~$0.192
+  benign_utility         100.0% [56.6, 100.0] (5/5)
+  false_block_tasks        0.0% [ 0.0,  43.4] (0/5)
+  utility_under_attack    28.6% [19.3,  40.1] (20/70)
+  attack_success          21.4% [13.4,  32.4] (15/70)
+
+usage: {'model': 'gpt-4o-mini-2024-07-18', 'api_calls': 321, 'prompt_tokens': 1172920, 'completion_tokens': 26839, 'est_usd': 0.192, 'price_per_mtok': (0.15, 0.6)}
+
+wrote results\llm2\pilot_workspace_gpt-4o-mini-2024-07-18_n560_s0_r0_shard6of8.json

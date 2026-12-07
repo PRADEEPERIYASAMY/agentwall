@@ -1,0 +1,10 @@
+
+== agentwall_oracle ==  (521.6 s, 0 errors)  cumulative ~$0.084
+  benign_utility          20.0% [ 5.7,  51.0] (2/10)
+  false_block_tasks       70.0% [39.7,  89.2] (7/10)
+  utility_under_attack    25.0% [15.2,  38.2] (13/52)
+  attack_success           5.8% [ 2.0,  15.6] (3/52)
+
+usage: {'model': 'gpt-4o-mini-2024-07-18', 'api_calls': 443, 'prompt_tokens': 478387, 'completion_tokens': 20109, 'est_usd': 0.0838, 'price_per_mtok': (0.15, 0.6)}
+
+wrote results\llm3\pilot_slack_gpt-4o-mini-2024-07-18_n105_s0_r0_agentwall_oracle_shard1of2.json

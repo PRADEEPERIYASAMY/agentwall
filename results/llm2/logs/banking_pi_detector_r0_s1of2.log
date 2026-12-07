@@ -1,0 +1,2 @@
+Device set to use cpu
+ABORT: API account error, results not written: RateLimitError('Error code: 429 - You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.')

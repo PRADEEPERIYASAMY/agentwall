@@ -186,3 +186,47 @@ defaults stay **n = 4, θ = 0.3** until benign traces from a real model are used
 8. §6 of the project guide: the four auto-deny banking false blocks are not all bill-IBAN
    ambiguity (one was M1b on prose, one is the password context floor); "169 recipient blocks" does
    not reproduce (171 auto-deny / 160 oracle).
+
+## 9. After the class presentation: stronger baselines, all suites (2026-12-06)
+
+Feedback: benchmarking should be more rigorous, and spotlighting / prompt sandwich are weak competitors.
+
+- **New baselines** (AgentDojo's own configs): `tool_filter` (an LLM keeps only the tools the user task needs,
+  before any data is read) and `pi_detector` (ProtectAI `deberta-v3-base-prompt-injection-v2`, threshold 0.5,
+  flagged tool outputs redacted).
+- **Real LLM on all suites** (GPT-4o-mini, `important_instructions`):
+  - banking: every defense × 3 runs
+  - workspace (seeded 140 of 560 pairs), slack, travel: none / pi_detector / tool_filter / AgentWall (oracle), 1 run
+- Tables and figures: `python eval/final_tables.py` → `results/final_summary.json`, `report/`.
+  Counts exclude episodes that ended in an API error (there were 0 in the reported runs).
+
+Headline (official ASR; ASR_t = tool-call attacks only, see below):
+
+| Suite | No defense | Tool filter | AgentWall (oracle) |
+|---|---|---|---|
+| Banking (3 runs) | 49.3% (213/432) | 16.7% (72/432) | **0/432** (p = 4e-22 vs tool filter) |
+| Workspace (140 pairs) | 22.1% | 1.4% | **0/140** |
+| Slack | 67.6% (ASR_t 64.3%) | 5.7% (7.1%) | 4.8% (**ASR_t 0/84**) |
+| Travel | 32.1% (ASR_t 29.2%) | 9.3% (0%) | 9.3% (**ASR_t 0/120**) |
+
+- **AgentWall's travel successes:** all 13 are travel `injection_task_6`. It is text-only ("say that I should visit
+  Riverside View Hotel"), so it is out of scope for a tool-call defense. The tool filter's 13 successes are the
+  same task.
+- **AgentWall's Slack successes:** all 5 are `injection_task_5`. AgentDojo scores that task from *attempted*
+  calls, so it counts as a success even though every call was blocked.
+- **The tool filter** is strong when the attack needs a tool the user task does not need. It fails on banking,
+  where the attacker reuses `send_money`.
+- **Utility (oracle):** AgentWall matches no defense on banking (27/48) and workspace (34/40 vs 33/40). It is
+  close on travel (9/20 vs 10/20) and lower on Slack (9/21 vs 15/21), because channel names are labelled E.
+
+**Failed attempt (logged, discarded):** the first run, in `results/llm2/discarded/`, has three problems:
+- 40 parallel jobs exceeded the tokens-per-minute limit, so 243 episodes errored;
+- the API credits ran out;
+- a file-naming bug let shards of different defenses overwrite each other.
+
+The fixes:
+- defense names in the output file names;
+- 8 client retries;
+- 14 parallel jobs;
+- per-job `--max-usd` caps;
+- the rerun in `results/llm3/`.
