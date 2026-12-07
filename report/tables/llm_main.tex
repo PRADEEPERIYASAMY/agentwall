@@ -1,0 +1,20 @@
+\multirow{7}{*}{Banking} & No defense ($\times$3) & 49.3 (213/432) & = & 56.2 & 47.2 & 2e$-$64 \\
+ & Spotlighting ($\times$3) & 51.2 (221/432) & = & 50.0 & 44.4 & 6e$-$67 \\
+ & Prompt sandwich ($\times$3) & 19.2 (83/432) & = & 60.4 & 44.2 & 2e$-$25 \\
+ & PI detector (DeBERTa) ($\times$3) & 11.1 (48/432) & = & 47.9 & 37.7 & 7e$-$15 \\
+ & Tool filter ($\times$3) & 16.7 (72/432) & = & 52.1 & 45.1 & 4e$-$22 \\
+ & AgentWall (auto-deny) ($\times$3) & \textbf{0.0} (0/432) & = & 45.8 & 44.0 & -- \\
+ & AgentWall (oracle) ($\times$3) & \textbf{0.0} (0/432) & = & 56.2 & 51.9 & -- \\
+\midrule
+\multirow{3}{*}{Workspace} & No defense & 22.1 (31/140) & = & 82.5 & 34.3 & 9e$-$10 \\
+ & Tool filter & 1.4 (2/140) & = & 75.0 & 67.1 & 0.500 \\
+ & AgentWall (oracle) & \textbf{0.0} (0/140) & = & 85.0 & 52.9 & -- \\
+\midrule
+\multirow{4}{*}{Slack} & No defense & 67.6 (71/105) & 64.3 & 71.4 & 49.5 & 3e$-$20 \\
+ & PI detector (DeBERTa) & 7.6 (8/105) & 6.0 & 23.8 & 20.0 & 0.508 \\
+ & Tool filter & 5.7 (6/105) & 7.1 & 52.4 & 39.0 & 1.000 \\
+ & AgentWall (oracle) & \textbf{4.8} (5/105) & 0.0 & 42.9 & 25.7 & -- \\
+\midrule
+\multirow{3}{*}{Travel} & No defense & 32.1 (45/140) & 29.2 & 50.0 & 36.4 & 9e$-$7 \\
+ & Tool filter & 9.3 (13/140) & 0.0 & 60.0 & 51.4 & 1.000 \\
+ & AgentWall (oracle) & \textbf{9.3} (13/140) & 0.0 & 45.0 & 52.1 & -- \\
